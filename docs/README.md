@@ -1,6 +1,6 @@
 # GrabLine documentation
 
-These guides describe GrabLine 1.33.1 and the current repository workflow.
+These guides describe GrabLine 1.33.2 and the current repository workflow.
 Use the [latest release](https://github.com/GrabLine/GrabLine/releases/latest)
 for packaged downloads; the `dev` branch may contain changes beyond that build.
 
