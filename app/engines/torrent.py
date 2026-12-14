@@ -50,6 +50,29 @@ def _lt() -> Any:
     return libtorrent
 
 
+def _bytes_on_disk(handle: Any, total: int) -> int:
+    """Bytes of the pieces libtorrent has written to disk, capped just below
+    ``total`` so the bar never reads 100% before the job is COMPLETED.
+
+    ``have_piece`` is true only once a piece is hash-checked and flushed, unlike
+    ``total_done``. A piece that spans a skipped file counts in full, hence the
+    cap. Only called for the short tail after every piece passed its check."""
+    cap = max(total - 1, 0)
+    try:
+        info = handle.torrent_file()
+        if info is None:
+            return cap
+        written = sum(
+            int(info.piece_size(piece))
+            for piece in range(int(info.num_pieces()))
+            if handle.have_piece(piece)
+        )
+    except Exception:  # opaque libtorrent read; progress text is not worth a failure
+        log.debug("on-disk progress read failed", exc_info=True)
+        return cap
+    return min(written, cap)
+
+
 @dataclass(frozen=True)
 class TorrentFileEntry:
     index: int  # the libtorrent file index - priorities align to this
@@ -687,6 +710,7 @@ class TorrentDownload:
         lt = _lt()
         last_persist = 0.0
         metadata_seen = False
+        writing_logged = False
         while True:
             if self._cancel_event.is_set():
                 SESSION.remove(handle, delete_files=True)
@@ -709,10 +733,21 @@ class TorrentDownload:
                 metadata_seen = True
                 self._on_metadata(lt, handle)
 
-            self._state.downloaded = int(status.total_done)
+            done = int(status.total_done)
             total = int(status.total_wanted)
             if total > 0:
                 self._state.total = total
+                if done >= total and not status.is_finished:
+                    # total_done counts hash-checked pieces, including ones
+                    # still queued for disk writes; is_finished waits for the
+                    # writes. On a slow or nearly full drive that tail can last
+                    # minutes, and the row sat at 100% "Downloading". Show
+                    # what is really on disk until libtorrent says it's done.
+                    if not writing_logged:
+                        writing_logged = True
+                        log.info("torrent job %s: pieces verified, writing to disk", self.job.id)
+                    done = _bytes_on_disk(handle, total)
+            self._state.downloaded = done
             now = time.monotonic()
             if now - last_persist >= _PERSIST_SECONDS:
                 last_persist = now
