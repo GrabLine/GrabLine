@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.i18n import N_, t
+from app.core.models import AUTO_QUEUE
 from app.ui import chrome, components, design
 
 #: Auto-sort categories (mirrors app/core/categories.py) offered in the picker.
@@ -50,12 +51,20 @@ DEFAULT_QUEUE_LABEL = N_("Default")
 
 
 def queue_choices(manager: object) -> list[tuple[int | None, str]]:
-    """(queue id, name) pairs for the picker: Default first, then the user's
-    own queues in their Queue Manager order. Takes the manager duck-typed so
-    the dialog keeps no import edge into the core package."""
+    """(queue id, name) pairs for the picker. "Automatic" comes first, so it is
+    what an untouched picker means: the category's queue, else the default one
+    from Settings - preselecting "Default" silently switched both off. Then
+    Default and the user's own queues in their Queue Manager order. Takes the
+    manager duck-typed so the dialog keeps no import edge into the manager."""
     listed = getattr(manager, "list_queues", None)
     queues = list(listed()) if callable(listed) else []
-    return [(None, t(DEFAULT_QUEUE_LABEL)), *((q.id, q.name) for q in queues)]
+    if not queues:
+        return [(None, t(DEFAULT_QUEUE_LABEL))]  # nothing to choose between
+    return [
+        (AUTO_QUEUE, t("Automatic")),
+        (None, t(DEFAULT_QUEUE_LABEL)),
+        *((q.id, q.name) for q in queues),
+    ]
 
 
 class AddDownloadDialog(chrome.Dialog):
@@ -67,6 +76,7 @@ class AddDownloadDialog(chrome.Dialog):
         category: str,
         download_dir: str,
         with_quality: bool = False,
+        sort_into_folders: bool = True,
         queues: Sequence[tuple[int | None, str]] | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -74,6 +84,7 @@ class AddDownloadDialog(chrome.Dialog):
         self.setWindowTitle(t("Download"))
         self.setMinimumWidth(540)
         self._base_dir = download_dir
+        self._sort_into_folders = sort_into_folders
         self._outcome: str | None = None
 
         layout = QVBoxLayout(self)
@@ -102,7 +113,7 @@ class AddDownloadDialog(chrome.Dialog):
         self._category.currentIndexChanged.connect(self._category_changed)
         form.addRow(t("Category"), self._category)
 
-        self._directory = QLineEdit(str(Path(download_dir) / str(self._category.currentData())))
+        self._directory = QLineEdit(self._folder_for_category())
         self._dir_edited = False
         self._directory.textEdited.connect(lambda _t: setattr(self, "_dir_edited", True))
         browse = QPushButton(t("Browse"))
@@ -164,11 +175,17 @@ class AddDownloadDialog(chrome.Dialog):
 
     # ------------------------------------------------------------ internals
 
+    def _folder_for_category(self) -> str:
+        """The download folder, in the category's subfolder when sorting is on."""
+        if not self._sort_into_folders:
+            return self._base_dir
+        return str(Path(self._base_dir) / str(self._category.currentData()))
+
     def _category_changed(self, _index: int) -> None:
         # Follow the category (its English value) with the save folder until the
         # user edits it.
         if not self._dir_edited:
-            self._directory.setText(str(Path(self._base_dir) / str(self._category.currentData())))
+            self._directory.setText(self._folder_for_category())
 
     def _browse(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, t("Save to"), self._directory.text())

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import socket
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
 from app.core.manager import DownloadManager
-from app.core.models import JobStatus
+from app.core.models import Job, JobStatus
 from app.core.resolver import Resolver
 from app.core.settings import Settings
 from app.db.database import Database
@@ -245,3 +246,91 @@ def test_main_window_creates_the_service_but_no_listener(
     finally:
         window.shutdown()
         manager.shutdown()
+
+
+# ------------------------------------------------ lists off the GUI thread
+
+
+def _slow_jobs(env: Env, monkeypatch: pytest.MonkeyPatch) -> tuple[threading.Event, list[str]]:
+    """Make the phone's download list wait, as on a drive that is waking up."""
+    gate, threads = threading.Event(), []
+
+    page = env.service.handlers._jobs_page
+
+    def slow_page(fields: dict[str, Any]) -> tuple[list[Job], bool, int]:
+        found = page(fields)
+        if threading.current_thread() is not threading.main_thread():
+            threads.append(threading.current_thread().name)
+            assert gate.wait(20)
+        return found
+
+    monkeypatch.setattr(env.service.handlers, "_jobs_page", slow_page)
+    return gate, threads
+
+
+def test_a_slow_list_holds_up_nothing_else(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone, pin = env.pair()
+    client = env.login(phone, pin)
+    gate, threads = _slow_jobs(env, monkeypatch)
+    client.send({"id": "slow", "type": "jobs"})
+    assert pump(lambda: bool(threads))
+    assert threads != [threading.main_thread().name]
+    assert env.ask(client, {"id": "quick", "type": "ping"})["id"] == "quick"
+    gate.set()
+    assert client.message()["id"] == "slow"
+
+
+def test_a_list_is_never_sent_to_a_phone_that_was_removed(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone, pin = env.pair()
+    client = env.login(phone, pin)
+    env.started.clear()
+    env.pending.clear()
+    other_phone, other_pin = env.pair()
+    other = env.login(other_phone, other_pin)
+    gate, threads = _slow_jobs(env, monkeypatch)
+    client.send({"id": "same", "type": "jobs"})
+    assert pump(lambda: bool(threads))
+    env.service.remove_device(phone.device_id)
+    gate.set()
+    settle(0.2)
+    # The next thing the other phone hears is the answer to its own question.
+    assert env.ask(other, {"id": "same", "type": "ping"})["type"] == "pong"
+
+
+def test_a_slow_list_still_carries_the_newest_state(
+    env: Env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A download that ends while the list is being made must not come back as
+    "downloading": the phone would show it as unfinished until it reconnects."""
+    phone, pin = env.pair()
+    client = env.login(phone, pin)
+    job = env.db.create_job("https://h.test/a.bin", str(tmp_path), "a.bin")
+    env.db.set_job_status(job.id, JobStatus.DOWNLOADING)
+    gate, threads = _slow_jobs(env, monkeypatch)
+    client.send({"id": "list", "type": "jobs"})
+    assert pump(lambda: bool(threads))
+    env.db.set_job_status(job.id, JobStatus.COMPLETED)
+    gate.set()
+    reply = client.message()
+    assert reply["id"] == "list"
+    assert [row["status"] for row in reply["jobs"]] == ["completed"]
+
+
+def test_waiting_lists_share_one_thread_and_have_a_limit(env: Env) -> None:
+    gate, started = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        started.set()
+        gate.wait(20)
+
+    try:
+        assert env.service._in_background(wait)
+        assert started.wait(5)
+        answers = [env.service._in_background(lambda: None) for _ in range(40)]
+        assert answers.count(True) == 32 and answers[-1] is False
+        names = [thread.name for thread in threading.enumerate()]
+        assert names.count("grabline-phone-list") == 1
+    finally:
+        gate.set()

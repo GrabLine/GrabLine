@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import re
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -59,7 +58,7 @@ def test_kill9_resume_checksum_matches(server: MediaServer, tmp_path: Path):
             lambda: sum(watcher.job_downloaded(j.id) for j in watcher.list_jobs()) > 1 * MB,
             timeout=60,
         )
-        os.kill(process.pid, signal.SIGKILL)
+        process.kill()  # SIGKILL, or TerminateProcess on Windows: no clean-up either way
         process.wait(timeout=30)
         persisted = sum(watcher.job_downloaded(j.id) for j in watcher.list_jobs())
     finally:

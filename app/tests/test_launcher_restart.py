@@ -18,7 +18,7 @@ def test_restart_without_qt_spawns_the_current_install(monkeypatch):
     monkeypatch.setattr("subprocess.Popen", launch)
 
     assert launcher.restart_current() is True
-    assert seen == [[sys.executable, "-m", "app"]]
+    assert seen == [[sys.executable, "-m", "app", "--restarted"]]
 
 
 def test_failed_qt_restart_does_not_report_success(tmp_path, monkeypatch):

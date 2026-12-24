@@ -318,6 +318,82 @@ def test_cookie_db_failure_tries_another_browser(
     assert browsers == ["chrome", "firefox"]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Could not copy Chrome cookie database",
+        "ERROR: [youtube] x: No video formats found!; please report this issue",
+        "ERROR: [youtube] x: Requested format is not available.",
+    ],
+)
+def test_youtube_retries_without_login_when_the_login_is_the_problem(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch, message: str
+):
+    import yt_dlp
+
+    monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda *a, **k: ("deno", "/x/deno"))
+    monkeypatch.setattr(
+        "app.core.browser_setup.cookie_browser_candidates", lambda **k: ["chrome", "firefox"]
+    )
+    job = _smart_job(db, "https://youtu.be/x", dest, "v.mp4", session_browser="chrome")
+    task = SmartDownload(db, job, ffmpeg_path=None)
+    logins: list[bool] = []
+
+    def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
+        logins.append(with_cookies)
+        if with_cookies:
+            raise yt_dlp.utils.DownloadError(message)
+        return {"title": "ok"}
+
+    monkeypatch.setattr(task, "_download", fake_download)
+    assert task._download_smart() == {"title": "ok"}
+    assert logins[-1] is False
+    assert logins.count(False) == 1
+
+
+def test_the_retry_without_login_drops_the_cookie_the_browser_sent(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import yt_dlp
+
+    monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda *a, **k: ("deno", "/x/deno"))
+    monkeypatch.setattr("app.core.browser_setup.detect_cookie_browser", lambda *a, **k: None)
+    headers = {"Cookie": "SID=1", "Referer": "https://www.youtube.com/"}
+    job = _smart_job(db, "https://youtu.be/x", dest, "v.mp4", http_headers=headers)
+    task = SmartDownload(db, job, ffmpeg_path=None)
+    sent: list[Any] = []
+
+    def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
+        sent.append(task._session_headers())
+        if "Cookie" in sent[-1]:
+            raise yt_dlp.utils.DownloadError("ERROR: [youtube] x: No video formats found!")
+        return {"title": "ok"}
+
+    monkeypatch.setattr(task, "_download", fake_download)
+    assert task._download_smart() == {"title": "ok"}
+    assert sent == [headers, {"Referer": "https://www.youtube.com/"}]
+
+
+def test_a_removed_youtube_video_is_not_retried(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import yt_dlp
+
+    monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda *a, **k: ("deno", "/x/deno"))
+    job = _smart_job(db, "https://youtu.be/x", dest, "v.mp4", session_browser="chrome")
+    task = SmartDownload(db, job, ffmpeg_path=None)
+    calls: list[bool] = []
+
+    def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
+        calls.append(with_cookies)
+        raise yt_dlp.utils.DownloadError("ERROR: [youtube] x: Video unavailable")
+
+    monkeypatch.setattr(task, "_download", fake_download)
+    with pytest.raises(yt_dlp.utils.DownloadError):
+        task._download_smart()
+    assert calls == [True]
+
+
 def test_no_login_escalation_when_no_browser_found(
     db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -555,6 +631,9 @@ def test_download_reuses_a_fresh_analysis(db: Database, dest: Path, monkeypatch)
         def __exit__(self, *a):
             return False
 
+        def add_post_processor(self, pp, when):
+            pass
+
         def process_ie_result(self, info, download):
             calls.append("process")
             assert info["id"] == "x" and download
@@ -603,6 +682,9 @@ def test_download_reuses_panel_prefetch_even_with_cookies(db: Database, dest: Pa
 
         def __exit__(self, *a):
             return False
+
+        def add_post_processor(self, pp, when):
+            pass
 
         def process_ie_result(self, info, download):
             calls.append("process")
@@ -708,6 +790,9 @@ def test_download_waits_for_inflight_prefetch_instead_of_reextracting(
         def __exit__(self, *a):
             return False
 
+        def add_post_processor(self, pp, when):
+            pass
+
         def process_ie_result(self, info, download):
             calls.append("process")
             assert info["id"] == "pref2" and download
@@ -744,6 +829,9 @@ def test_download_falls_back_when_the_cached_analysis_is_stale(
 
         def __exit__(self, *a):
             return False
+
+        def add_post_processor(self, pp, when):
+            pass
 
         def process_ie_result(self, info, download):
             calls.append("process")
@@ -782,11 +870,11 @@ def test_metadata_naming_uses_a_title_template(db: Database, dest: Path):
     job = _smart_job(db, "https://youtu.be/x", dest, "Fetching title….mp4", name_from_metadata=True)
     task = SmartDownload(db, job, ffmpeg_path=None)
     opts = task._build_options()
-    assert "%(title)s" in opts["outtmpl"]["default"]
+    assert opts["outtmpl"]["default"].endswith("%(grabline_name)s.%(ext)s")
+    assert task._claim_output("The real title") == "The real title"
 
     plain = _smart_job(db, "https://youtu.be/y", dest, "video.mp4")
-    opts = SmartDownload(db, plain, ffmpeg_path=None)._build_options()
-    assert "%(title)s" not in opts["outtmpl"]["default"]
+    assert SmartDownload(db, plain, ffmpeg_path=None)._claim_output("Other") == "video"
 
 
 def test_no_ffmpeg_degrades_merge_format_to_progressive(db: Database, dest: Path):

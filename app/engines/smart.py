@@ -21,7 +21,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from http.cookiejar import Cookie, DefaultCookiePolicy
 from http.cookies import SimpleCookie
@@ -31,10 +31,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.core import naming, net
+from app.core import diskspace, naming, net
 from app.core.errors import DownloadError
 from app.core.i18n import N_, t
-from app.core.models import Job, JobStatus
+from app.core.models import Job, JobKind, JobStatus
+from app.core.ratelimit import RateLimiter
 from app.db.database import Database
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,55 @@ def remove_leftover_partials(dest_dir: Path, filename: str) -> None:
         if _PARTIAL_SUFFIX.fullmatch(rest) and entry.is_file():
             with contextlib.suppress(OSError):
                 entry.unlink()
+
+
+#: Extensions a finished video or audio download can end up with.
+_MEDIA_EXTENSIONS = frozenset(
+    [
+        "mp4",
+        "mkv",
+        "webm",
+        "mov",
+        "avi",
+        "flv",
+        "m4v",
+        "3gp",
+        "ts",
+        "mp3",
+        "m4a",
+        "opus",
+        "ogg",
+        "aac",
+        "flac",
+        "wav",
+    ]
+)
+#: The per-format files of a merge that has not happened yet (Clip.f137.mp4).
+_FORMAT_FILE = re.compile(r"f[0-9a-z_-]+\.[0-9a-z]+")
+#: Job option / yt-dlp field holding the output name this job settled on.
+_STEM_OPTION = "output_stem"
+_STEM_FIELD = "grabline_name"
+#: Two downloads must not settle on the same free name at the same moment.
+_claim_lock = threading.Lock()
+
+
+def _stem_taken(folder: Path, stem: str) -> bool:
+    """Would a download named ``stem`` meet someone else's file in ``folder``?"""
+    prefix = f"{stem}.".casefold()
+    try:
+        names = [entry.name.casefold() for entry in folder.iterdir()]
+    except OSError:
+        return False
+    for name in names:
+        if name.startswith(prefix):
+            rest = name[len(prefix) :]
+            if (
+                rest in _MEDIA_EXTENSIONS
+                or _PARTIAL_SUFFIX.fullmatch(rest)
+                or _FORMAT_FILE.fullmatch(rest)
+            ):
+                return True
+    return False
 
 
 #: The standard quality ladder shown in the panel, top first.
@@ -355,6 +405,24 @@ def _looks_like_auth_wall(message: str) -> bool:
     return any(marker in lowered for marker in _AUTH_WALL_MARKERS)
 
 
+def _formats_missing(message: str) -> bool:
+    """True when the site answered but offered nothing to download."""
+    lowered = message.lower()
+    return "no video formats found" in lowered or "requested format is not available" in lowered
+
+
+def _has_cookie(headers: Any) -> bool:
+    """True when the browser handoff brought a login along."""
+    return isinstance(headers, dict) and any(str(k).lower() == "cookie" for k in headers)
+
+
+def _without_cookie(headers: Any) -> dict[str, str]:
+    """The browser handoff's headers, minus its login."""
+    if not isinstance(headers, dict):
+        return {}
+    return {str(k): str(v) for k, v in headers.items() if str(k).lower() != "cookie"}
+
+
 def _cookie_source_failed(message: str) -> bool:
     """True when yt-dlp could not read the browser cookie store (locked DB,
     missing profile, etc.) - worth trying another installed browser."""
@@ -383,6 +451,11 @@ def friendly_error(message: str) -> str:
     normalized = _normalize_error_text(message)
     if "requested format is not available" in normalized and "[youtube" not in normalized:
         return t("The selected quality is unavailable. Choose another quality or try again later.")
+    if "no video formats found" in normalized:
+        if "[youtube" not in normalized:
+            return t("No downloadable media was found at this address.")
+        # Same situation, same advice, whichever way yt-dlp words it.
+        normalized = "requested format is not available"
     for marker, friendly in _FRIENDLY_ERRORS:
         if marker.lower() in normalized:
             return t(friendly)
@@ -1075,6 +1148,23 @@ class SmartEngine:
             # _extract_info already mapped to a friendly sentence; recover the
             # raw yt-dlp text from __cause__ so marker checks still work.
             raw = str(exc.__cause__ or exc)
+            # YouTube hides a public video's formats from some signed-in
+            # requests. The login (ours, or the cookie the browser extension
+            # sent along) is only a help for gated videos: ask without it.
+            if (
+                needs_js_runtime(url)
+                and _formats_missing(raw)
+                and (use_session or _has_cookie(headers))
+            ):
+                log.info("analysis of %s got no formats with a login; retrying without", url)
+                return self._inspect_uncached(
+                    url,
+                    session_browser=session_browser,
+                    proxy=proxy,
+                    force_generic=force_generic,
+                    headers=_without_cookie(headers),
+                    insecure=insecure,
+                )
             want_login = not use_session and _looks_like_auth_wall(raw)
             want_runtime = not use_session and _runtime_might_help(raw)
             # Session already on but the chosen profile's cookies are missing/
@@ -1410,7 +1500,10 @@ class _ProgressPersister:
 
     def _loop(self) -> None:
         while not self._stop_event.wait(self._interval):
-            self.flush()
+            try:
+                self.flush()
+            except Exception:  # one busy database must not end progress updates
+                log.debug("could not store progress for job %s", self._job_id, exc_info=True)
 
     def stop(self) -> None:
         """Stop the thread and write one final, up-to-the-moment snapshot.
@@ -1445,8 +1538,10 @@ class SmartDownload:
         persist_interval: float = 0.3,
         ratelimit: int | None = None,
         fair_limiter: Any = None,
+        limiters: Sequence[RateLimiter] = (),
         proxy: str | None = None,
         insecure: bool = False,
+        user_agent: str | None = None,
     ) -> None:
         self.db = db
         self.job = job
@@ -1455,7 +1550,12 @@ class SmartDownload:
         self.ratelimit = ratelimit
         # Live equal-share cap from the manager; yt-dlp's ratelimit is fixed at
         # start, so fair-speed sleeps here on each progress delta instead.
-        self.fair_limiter = fair_limiter
+        self._limiters = tuple(limiters) + ((fair_limiter,) if fair_limiter is not None else ())
+        self.user_agent = user_agent
+        self._space = diskspace.SpaceGuard(Path(job.dest_dir))
+        #: Set when the drive is full; yt-dlp re-wraps exceptions raised in a
+        #: hook, so the reason is kept here rather than read back from one.
+        self._fatal: str | None = None
         self.proxy = proxy
         #: Accept invalid/self-signed certificates for this job only (the
         #: manager passes ``global setting OR this job's override``).
@@ -1466,6 +1566,9 @@ class SmartDownload:
         self._known_files: set[str] = set()
         self._js_runtime: tuple[str, str] | None = None  # (yt-dlp name, path)
         self._title_adopted = False
+        #: Set once a login turned out to hide the formats: the cookie from the
+        #: browser handoff then stays out of the retry as well.
+        self._without_login = False
         #: Which thread is running this download, so pause/cancel can reach the
         #: FFmpeg it spawned without touching another job's.
         self._worker_thread: int | None = None
@@ -1501,10 +1604,19 @@ class SmartDownload:
             _forget_tracked_children(self._worker_thread)
 
     def _run_guarded(self) -> JobStatus:
+        try:
+            info = self._download_smart()
+        except Exception as exc:
+            if self._fatal is not None and not self._stop_event.is_set():
+                return self._finish_failed(self._fatal)
+            return self._settle_error(exc)
+        return self._finalize(info)
+
+    def _settle_error(self, error: Exception) -> JobStatus:
         import yt_dlp
 
         try:
-            info = self._download_smart()
+            raise error
         except _StopRequested:
             return self._settle_stopped()
         except yt_dlp.utils.DownloadError as exc:
@@ -1518,7 +1630,6 @@ class SmartDownload:
                 return self._settle_stopped()
             log.exception("unexpected error in smart job %s", self.job.id)
             return self._finish_failed("unexpected internal error (see log)")
-        return self._finalize(info)
 
     # ------------------------------------------------------------ internals
 
@@ -1526,14 +1637,12 @@ class SmartDownload:
         self, *, with_cookies: bool = False, with_runtime: bool = False
     ) -> dict[str, Any]:
         options = self.job.options
-        if options.get("name_from_metadata"):
-            # Queued without an analysis (the in-page quality panel): the job's
-            # stored name is a placeholder, so let yt-dlp name the file from
-            # the real title - _finalize adopts whatever lands on disk.
-            outtmpl = str(Path(self.job.dest_dir) / "%(title)s.%(ext)s")
-        else:
-            base = Path(self.job.filename).stem or "download"
-            outtmpl = str(Path(self.job.dest_dir) / f"{base}.%(ext)s")
+        # The name is settled by _claim_output just before anything is written:
+        # yt-dlp treats an existing file of that name as "already downloaded",
+        # so a second video with the same title was reported complete without
+        # ever being fetched. A "%" in the folder must not read as a field.
+        folder = str(Path(self.job.dest_dir)).replace("%", "%%")
+        outtmpl = str(Path(folder) / f"%({_STEM_FIELD})s.%(ext)s")
         fmt = options.get("format_spec") or "bv*+ba/b"
         if not self.ffmpeg_path and "+" in fmt:
             # No FFmpeg to merge separate video+audio: prefer a pre-merged
@@ -1581,6 +1690,10 @@ class SmartDownload:
             ydl_opts["remote_components"] = ["ejs:github"]
         if self.ratelimit:
             ydl_opts["ratelimit"] = float(self.ratelimit)
+        # Read in small steps: the speed caps are applied between reads, and
+        # yt-dlp otherwise grows them to 4 MB, which turns a cap into bursts.
+        ydl_opts["buffersize"] = 64 * 1024
+        ydl_opts["noresizebuffer"] = True
         # Postprocessing (audio extraction, tags, subtitle conversion) needs
         # FFmpeg. Without it, plain video downloads still work untouched.
         has_ffmpeg = bool(self.ffmpeg_path)
@@ -1671,6 +1784,8 @@ class SmartDownload:
         if self.proxy:
             ydl_opts["proxy"] = self.proxy
         forwarded = _handoff_headers(options.get("http_headers"))
+        if self.user_agent:
+            forwarded.setdefault("User-Agent", self.user_agent)
         if forwarded:
             ydl_opts["http_headers"] = forwarded
         ydl_opts["postprocessors"] = postprocessors
@@ -1752,6 +1867,59 @@ class SmartDownload:
 
         return [name for name in cookie_browser_candidates(primary=primary) if name != primary]
 
+    def _install_name_claim(self, ydl: Any) -> None:
+        """Have yt-dlp ask for the output name once it knows the video."""
+        from yt_dlp.postprocessor.common import PostProcessor
+
+        claim = self._claim_output
+
+        class _ClaimName(PostProcessor):  # type: ignore[misc]
+            def run(self, info: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+                title = ydl.evaluate_outtmpl("%(title)s", info, sanitize=True)
+                info[_STEM_FIELD] = claim(title)
+                return [], info
+
+        ydl.add_post_processor(_ClaimName(), when="video")
+
+    def _claim_output(self, title: str) -> str:
+        """The file name (without extension) this job writes to, chosen once.
+
+        Taken names - a finished file, another video's leftovers, another
+        unfinished download - get " (1)" and so on. The choice is stored, so a
+        resumed or retried job carries on with its own partial files.
+        """
+        claimed = self.job.options.get(_STEM_OPTION)
+        if claimed:
+            return str(claimed)
+        placeholder = bool(self.job.options.get("name_from_metadata"))
+        wanted = title if placeholder else Path(self.job.filename).stem
+        suffix = Path(self.job.filename).suffix or ".mp4"
+        folder = Path(self.job.dest_dir)
+        with _claim_lock:
+            stem = Path(naming.sanitize_filename(f"{wanted or 'download'}.mp4")).stem
+            if self.job.downloaded <= 0:  # started before names were claimed: keep its own
+                base, counter = stem, 0
+                while _stem_taken(folder, stem) or (
+                    self.db.unique_job_filename(
+                        self.job.dest_dir,
+                        f"{stem}{suffix}",
+                        kind=JobKind.SMART,
+                        exclude_job_id=self.job.id,
+                    )
+                    != f"{stem}{suffix}"
+                ):
+                    counter += 1
+                    stem = f"{base} ({counter})"
+            self.job.options = self.db.patch_job_options(self.job.id, {_STEM_OPTION: stem})
+            self.job.filename = f"{stem}{suffix}"
+            self.db.update_job_filename(self.job.id, self.job.filename)
+        return stem
+
+    def _session_headers(self) -> Any:
+        """The browser handoff's headers, without its login once that hurt."""
+        headers = self.job.options.get("http_headers")
+        return _without_cookie(headers) if self._without_login else headers
+
     def _download(self, *, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
         import yt_dlp
 
@@ -1780,9 +1948,10 @@ class SmartDownload:
             log.info("job %s: downloading from the cached analysis", self.job.id)
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
+                    self._install_name_claim(ydl)
                     _seed_handoff_cookies(
                         ydl,
-                        self.job.options.get("http_headers"),
+                        self._session_headers(),
                         self.job.url,
                         has_cookie_source="cookiefile" in opts or "cookiesfrombrowser" in opts,
                     )
@@ -1796,9 +1965,10 @@ class SmartDownload:
                     "job %s: cached analysis rejected (%s); extracting fresh", self.job.id, exc
                 )
         with yt_dlp.YoutubeDL(opts) as ydl:
+            self._install_name_claim(ydl)
             _seed_handoff_cookies(
                 ydl,
-                self.job.options.get("http_headers"),
+                self._session_headers(),
                 self.job.url,
                 has_cookie_source="cookiefile" in opts or "cookiesfrombrowser" in opts,
             )
@@ -1844,9 +2014,10 @@ class SmartDownload:
                 with_cookies=youtube_login_first,
                 with_runtime=want_runtime and self._js_runtime is not None,
             )
-        except yt_dlp.utils.DownloadError as exc:
+        except yt_dlp.utils.DownloadError as first_exc:
             if self._stop_event.is_set():
                 raise
+            exc = first_exc
             message = str(exc)
             # Cookie DB locked / wrong browser: try the next installed profile
             # before surfacing anything about cookies to the person.
@@ -1867,10 +2038,25 @@ class SmartDownload:
                     except yt_dlp.utils.DownloadError as alt_exc:
                         if self._stop_event.is_set():
                             raise
+                        exc = alt_exc
                         message = str(alt_exc)
                         if not _cookie_source_failed(message):
-                            raise
-                        continue
+                            break
+            # The login is only a help for gated videos. When no profile can be
+            # read, or signing in hides the formats, a public video still
+            # downloads fine without it.
+            handed_login = needs_js_runtime(self.job.url) and _has_cookie(
+                self.job.options.get("http_headers")
+            )
+            if (youtube_login_first and _cookie_source_failed(message)) or (
+                (youtube_login_first or handed_login) and _formats_missing(message)
+            ):
+                log.info("job %s: retrying without the browser login", self.job.id)
+                self._without_login = _formats_missing(message)
+                return self._download(
+                    with_cookies=False,
+                    with_runtime=self._js_runtime is not None,
+                )
             browser = self._cookie_browser()
             # Non-YouTube (or no browser yet): escalate auth walls the old way.
             add_login = (
@@ -1878,7 +2064,7 @@ class SmartDownload:
             )
             add_runtime = not want_runtime and _runtime_might_help(message)
             if not (add_login or add_runtime):
-                raise  # unrecoverable (removed, geo-blocked, ...) - fail fast, no slow retry
+                raise exc from exc.__cause__  # removed, geo-blocked, ...: fail fast, no slow retry
             log.info(
                 "job %s: retrying with%s%s",
                 self.job.id,
@@ -1943,6 +2129,11 @@ class SmartDownload:
             raise _StopRequested
         self._adopt_title(event)
         self._adopt_size_hint(event)
+        try:
+            self._space.check()
+        except DownloadError as exc:
+            self._fatal = str(exc)
+            raise
         status = event.get("status")
         filename = event.get("tmpfilename") or event.get("filename") or ""
         if status == "downloading":
@@ -1957,11 +2148,13 @@ class SmartDownload:
                 # Don't overwrite a known size with None if a later hook
                 # temporarily omits the field; only record "unknown" once.
                 self._live.totals[filename] = None
-            # Fair-speed (and pause) land here: yt-dlp's ratelimit is fixed at
-            # start, so we sleep on the delta while it waits for the hook.
+            # Every speed cap (and pause) lands here: yt-dlp's own ratelimit is
+            # fixed at start and knows nothing of other downloads, so several
+            # videos used to get the full limit each.
             delta = downloaded - previous
-            if delta > 0 and self.fair_limiter is not None:
-                self.fair_limiter.throttle(delta, self._stop_event)
+            if delta > 0:
+                for limiter in self._limiters:
+                    limiter.throttle(delta, self._stop_event)
             # In-memory only. yt-dlp calls this hook synchronously and won't
             # read the next chunk until it returns - a database write here
             # would make this job's throughput hostage to whatever else the
@@ -2040,6 +2233,8 @@ class SmartDownload:
         self._persister.stop()
         if self._cancelled:
             self._remove_partials()
+            # Starting over later must look for a free name again.
+            self.db.patch_job_options(self.job.id, {}, remove=(_STEM_OPTION,))
             self.db.update_job_downloaded(self.job.id, 0)
             self.db.set_job_status(self.job.id, JobStatus.CANCELLED)
             return JobStatus.CANCELLED

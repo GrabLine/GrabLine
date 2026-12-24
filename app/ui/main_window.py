@@ -4,7 +4,9 @@ routes it in a background thread, and Smart Engine hits get the quality panel.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -17,6 +19,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
+    QByteArray,
     QEvent,
     QItemSelection,
     QItemSelectionModel,
@@ -38,6 +41,7 @@ from PySide6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QIcon,
+    QResizeEvent,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -70,6 +74,7 @@ from app.core import (
     convert,
     crawler,
     dupes,
+    friendly,
     listio,
     naming,
     net,
@@ -88,7 +93,7 @@ from app.core.errors import DownloadError
 from app.core.ffmpeg import find_ffmpeg
 from app.core.i18n import N_, t
 from app.core.manager import AUTO_QUEUE, DownloadManager, JobView
-from app.core.models import JobKind, JobStatus
+from app.core.models import Handoff, JobKind, JobStatus
 from app.core.resolver import Resolution, Resolver
 from app.core.settings import MAX_CONNECTIONS, Settings
 from app.engines import cloud as cloud_engine
@@ -124,6 +129,7 @@ from app.ui.gif_dialog import GifDialog
 from app.ui.inspector_dialog import InspectorDialog
 from app.ui.link_panel import LinkPanel
 from app.ui.playlist_panel import PlaylistPanel
+from app.ui.power_countdown import PowerCountdown
 from app.ui.quality_panel import QualityPanel
 from app.ui.security_dialog import SecurityDialog
 from app.ui.setup_dialog import SetupDialog
@@ -136,6 +142,16 @@ log = logging.getLogger(__name__)
 _COLUMNS = (N_(""), N_("Name"), N_("Size"), N_("Progress"), N_("Speed"), N_("ETA"), N_("Status"))
 _COL_ICON, _COL_NAME, _COL_SIZE, _COL_PROGRESS, _COL_SPEED, _COL_ETA, _COL_STATUS = range(7)
 _VIDEO_SUFFIXES = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
+
+#: Status column order: what is happening now, then what needs attention.
+_STATUS_ORDER = (
+    JobStatus.DOWNLOADING,
+    JobStatus.QUEUED,
+    JobStatus.PAUSED,
+    JobStatus.FAILED,
+    JobStatus.CANCELLED,
+    JobStatus.COMPLETED,
+)
 
 #: Filter key -> the statuses it shows (empty tuple = everything).
 _FILTER_STATUSES: dict[str, tuple[JobStatus, ...]] = {
@@ -186,7 +202,8 @@ class MainWindow(QMainWindow):
     #: last active/queued download drains, so __main__ can toast and act.
     job_completed = Signal(str, str)
     job_failed = Signal(str, str)  # display name, error text
-    queue_drained = Signal()
+    #: Carries how many of the finished downloads failed for good.
+    queue_drained = Signal(int)
 
     def __init__(self, manager: DownloadManager, settings: Settings) -> None:
         super().__init__()
@@ -196,10 +213,12 @@ class MainWindow(QMainWindow):
         self.close_to_tray = False
         self.tray: QSystemTrayIcon | None = None
         self.setWindowTitle("GrabLine")
-        self.resize(1040, 600)
-        # Big enough that the toolbar never overlaps itself and the panels stay
-        # aligned; below this the layout starts to crowd, so we don't allow it.
-        self.setMinimumSize(940, 560)
+        # Fits a 1366 x 768 laptop at 150% scaling (about 910 x 470 usable).
+        # The toolbar drops its labels and the table its spare columns there.
+        self.setMinimumSize(800, 440)
+        # Wide enough to name the main toolbar buttons, where the screen allows.
+        room = self.screen().availableSize()
+        self.resize(min(1180, max(800, room.width() - 80)), min(660, max(440, room.height() - 80)))
         self.setAcceptDrops(True)  # drop URLs (or text with URLs) onto the window
         # Custom chrome: no native title bar; ours draws the caption controls.
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -225,6 +244,14 @@ class MainWindow(QMainWindow):
         #: Force-removed jobs hidden immediately; cancelling a running worker
         #: is asynchronous, so its row would otherwise linger for seconds.
         self._removing: set[int] = set()
+        #: The column the list is sorted by and whether descending; None keeps
+        #: the queue's own order.
+        self._sort: tuple[int, bool] | None = None
+        #: Downloads that were working at the last poll, and the ones that have
+        #: failed for good since the list was last idle - see _detect_drain.
+        self._working: set[int] = set()
+        self._failed_since_idle: set[int] = set()
+        self._power_countdown: PowerCountdown | None = None
         #: Optimistic status for instant pause/cancel feedback. Pausing an
         #: active download only signals the worker, which keeps the row on
         #: "Downloading" until it winds down (seconds, on a slow read) - so the
@@ -316,7 +343,6 @@ class MainWindow(QMainWindow):
         self._current_page = "downloads"
         self.clipboard_suppressor: Callable[[str], None] | None = None
         self._prev_status: dict[int, JobStatus] = {}
-        self._was_active = False
         self._resolve_threads: list[work_threads.ResolveThread] = []
         self._file_ops: set[work_threads.FileOpThread] = set()
         # Cancel flags for unbounded file ops (the installer download): set on
@@ -351,6 +377,10 @@ class MainWindow(QMainWindow):
         self._watch_timer.start(self.settings.torrent_watch_interval_seconds * 1000)
         self.refresh()
         self._install_shortcuts()
+        geometry = self.settings.window_geometry
+        if geometry:
+            # Qt moves it back on screen if that monitor is gone.
+            self.restoreGeometry(QByteArray(geometry))
 
     # ------------------------------------------------------------- shell
 
@@ -407,6 +437,7 @@ class MainWindow(QMainWindow):
             on_remove=self._remove_from_drawer,
             on_extract=lambda v: self._extract(Path(v.dest_dir) / v.filename),
             on_security=self._security_view,
+            on_resume=self._resume_from_drawer,
         )
         srow.addWidget(self._drawer)
         col.addWidget(split, 1)
@@ -468,9 +499,72 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _remove_from_drawer(self, view: JobView) -> None:
-        self.manager.remove(view.id, force=True)
-        self._removing.add(view.id)
-        self._drawer.hide()
+        if self._remove_jobs([view.id]):
+            self._drawer.hide()
+
+    def _resume_from_drawer(self, view: JobView) -> None:
+        self._resume_job(view.id)
+        self.refresh()
+
+    def _confirm_loss(self, job_ids: Sequence[int], *, cancelling: bool = False) -> bool:
+        """Ask before throwing away data already downloaded; True to go on.
+        Finished files stay on disk and an untouched queue entry has nothing to
+        lose, so neither asks."""
+        views = [self._last_views[i] for i in job_ids if i in self._last_views]
+        partial = [
+            view
+            for view in views
+            if view.downloaded > 0 and view.status not in (JobStatus.COMPLETED, JobStatus.CANCELLED)
+        ]
+        if not partial:
+            return True
+        amount = human_bytes(sum(view.downloaded for view in partial))
+        if len(partial) == 1:
+            text = t(
+                "{name} is not finished. The {size} already downloaded will be deleted.",
+                name=partial[0].display_name,
+                size=amount,
+            )
+        else:
+            text = t(
+                "{count} downloads are not finished. The {size} already downloaded will be "
+                "deleted.",
+                count=len(partial),
+                size=amount,
+            )
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("GrabLine")
+        box.setText(text)
+        if any(self._can_pause(view) for view in partial):
+            box.setInformativeText(t("To continue later, use Pause instead."))
+        discard = box.addButton(
+            t("Cancel the download") if cancelling else t("Delete"),
+            QMessageBox.ButtonRole.DestructiveRole,
+        )
+        keep = box.addButton(t("Keep"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        box.exec()
+        return box.clickedButton() is discard
+
+    def _remove_jobs(self, job_ids: Sequence[int]) -> bool:
+        """Drop downloads from the list, whatever state they are in. False when
+        there was nothing to do or the user changed their mind."""
+        if not job_ids or not self._confirm_loss(job_ids):
+            return False
+        for job_id in job_ids:
+            self.manager.remove(job_id, force=True)
+            self._removing.add(job_id)
+        self.refresh()
+        return True
+
+    def _cancel_jobs(self, job_ids: Sequence[int]) -> None:
+        if not job_ids or not self._confirm_loss(job_ids, cancelling=True):
+            return
+        for job_id in job_ids:
+            self.manager.cancel(job_id)
+            self._optimistic_status[job_id] = JobStatus.CANCELLED
         self.refresh()
 
     def _build_toolbar(self) -> QWidget:
@@ -480,14 +574,31 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(8, 6, 10, 6)
         lay.setSpacing(2)
 
-        def add_btn(icon_name: str, handler: object, tip: str, *, danger: bool = False) -> None:
+        #: (button, its label), most useful label first: _fit_toolbar shows as
+        #: many as the window has room for.
+        self._toolbar_labels: list[tuple[components.IconButton, str]] = []
+        labels: dict[components.IconButton, tuple[int, str]] = {}
+
+        def add_btn(
+            icon_name: str,
+            handler: object,
+            tip: str,
+            label: str,
+            rank: int,
+            *,
+            danger: bool = False,
+        ) -> None:
             btn = components.IconButton(icon_name, danger=danger, tooltip=tip)
             btn.clicked.connect(handler)
             self._retintable.append(btn)
+            labels[btn] = (rank, label)
             lay.addWidget(btn)
 
-        def add_menu_btn(icon_name: str, tip: str, items: tuple[tuple[str, object], ...]) -> None:
+        def add_menu_btn(
+            icon_name: str, tip: str, items: tuple[tuple[str, object], ...], rank: int
+        ) -> None:
             btn = components.IconButton(icon_name, tooltip=tip)
+            labels[btn] = (rank, tip)
             menu = QMenu(btn)
             for label, handler in items:
                 menu.addAction(label).triggered.connect(handler)
@@ -503,7 +614,8 @@ class MainWindow(QMainWindow):
         add_url.setIcon(icons.svg_icon("add", theme.current().accent_on))
         add_url.setIconSize(QSize(16, 16))
         add_url.setToolTip(t("Add a download from a URL"))
-        add_url.setMinimumWidth(96)  # never clip its label when the window narrows
+        add_url.setAccessibleName(t("Add URL"))
+        self._add_button = add_url
         add_url.clicked.connect(self._add_url)
         lay.addWidget(add_url)
         # All torrent actions live under one dropdown, next to the cloud button.
@@ -516,21 +628,29 @@ class MainWindow(QMainWindow):
                 (t("Search torrents…"), self._search_torrents),
                 (t("Create torrent…"), self._create_torrent),
             ),
+            4,
         )
-        add_btn("cloud", self._add_cloud, t("Add a cloud download"))
+        add_btn("cloud", self._add_cloud, t("Add a cloud download"), t("Cloud"), 5)
 
         lay.addWidget(self._sep())
         add_menu_btn(
             "import",
             t("Import"),
             ((t("Import links…"), self._import_links), (t("Import list…"), self._import_list)),
+            7,
         )
-        add_btn("export", self._export_list, t("Export list"))
+        add_btn("export", self._export_list, t("Export list"), t("Export"), 8)
 
         lay.addWidget(self._sep())
-        add_btn("globe", self._grab_site, t("Grab site"))
-        add_btn("inspect", self._inspect_url_prompt, t("Inspect URL"))
-        add_btn("duplicate", self._find_duplicates, t("Find duplicate files"))
+        add_btn("globe", self._grab_site, t("Grab site"), t("Grab site"), 9)
+        add_btn("inspect", self._inspect_url_prompt, t("Inspect URL"), t("Inspect URL"), 10)
+        add_btn(
+            "duplicate",
+            self._find_duplicates,
+            t("Find duplicate files"),
+            t("Find duplicate files"),
+            11,
+        )
 
         lay.addWidget(self._sep())
         # One button that flips between pause and resume for the selection - it
@@ -539,13 +659,17 @@ class MainWindow(QMainWindow):
         self._toggle_btn = components.IconButton("pause", tooltip=t("Pause"))
         self._toggle_btn.clicked.connect(self._toggle_selected)
         self._retintable.append(self._toggle_btn)
+        labels[self._toggle_btn] = (1, t("Pause"))
         lay.addWidget(self._toggle_btn)
-        add_btn("cancel", self._cancel_selected, t("Cancel"))
-        add_btn("trash", self._remove_selected, t("Delete from list"), danger=True)
+        add_btn("cancel", self._cancel_selected, t("Cancel"), t("Cancel"), 2)
+        add_btn("trash", self._remove_selected, t("Delete from list"), t("Delete"), 3, danger=True)
 
         lay.addWidget(self._sep())
-        add_btn("folder", self._open_folder, t("Open downloads folder"))
+        add_btn("folder", self._open_folder, t("Open downloads folder"), t("Folder"), 6)
         lay.addStretch(1)
+        self._toolbar_labels = [
+            (btn, label) for btn, (_rank, label) in sorted(labels.items(), key=lambda i: i[1][0])
+        ]
 
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText(t("Search downloads…"))
@@ -574,7 +698,52 @@ class MainWindow(QMainWindow):
             QFontMetrics(self._total_speed.font()).horizontalAdvance("1023.99 MB/s") + 4
         )
         lay.addWidget(self._total_speed)
+        self._toolbar = bar
         return bar
+
+    def _fit_toolbar(self) -> None:
+        """Name the toolbar's icons as far as the window's width allows, the
+        most used ones first."""
+        layout = self._toolbar.layout()
+        if layout is None:
+            return
+        for button, _label in self._toolbar_labels:
+            button.show_label("")
+        # On a small screen the graph goes first, then the main button's label.
+        room = self.width() - 48  # the sidebar's share
+        self.speed_line.setVisible(True)
+        self._show_add_label(True)
+        if self._toolbar_width() > room:
+            self.speed_line.setVisible(False)
+        if self._toolbar_width() > room:
+            self._show_add_label(False)
+        # Leave the search box a useful width rather than its bare minimum.
+        spare = room - self._toolbar_width() - 70
+        for button, label in self._toolbar_labels:
+            text = button.toolTip() if button is self._toggle_btn else label
+            extra = button.width_with(text) - button.width_with("")
+            if extra > spare:
+                break
+            spare -= extra
+            button.show_label(text)
+
+    def _toolbar_width(self) -> int:
+        layout = self._toolbar.layout()
+        assert layout is not None
+        layout.invalidate()
+        return layout.minimumSize().width()
+
+    def _show_add_label(self, shown: bool) -> None:
+        button = self._add_button
+        button.setText("  " + t("Add URL") if shown else "")
+        # Never clip its label when the window narrows, in any language.
+        button.ensurePolished()
+        button.setMinimumWidth(button.sizeHint().width())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit_toolbar()
 
     def _sep(self) -> QFrame:
         s = QFrame()
@@ -649,11 +818,14 @@ class MainWindow(QMainWindow):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_row_menu)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.cellDoubleClicked.connect(self._open_row)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(34)
         header = self.table.horizontalHeader()
         header.setHighlightSections(False)
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(self._sort_by)
         self.table.setColumnWidth(_COL_ICON, 30)
         self.table.setColumnWidth(_COL_SIZE, 92)
         self.table.setColumnWidth(_COL_PROGRESS, 150)
@@ -709,8 +881,59 @@ class MainWindow(QMainWindow):
         for key, column in toggles.items():
             self.table.setColumnHidden(column, key in hidden or (narrow and key in {"size", "eta"}))
         self.table.setColumnWidth(_COL_PROGRESS, 80 if narrow else 150)
-        self.table.setColumnWidth(_COL_SPEED, 90 if narrow else 100)
+        self.table.setColumnWidth(
+            _COL_SPEED, max(90 if narrow else 100, self._header_width(_COL_SPEED))
+        )
+        for column in (_COL_SIZE, _COL_ETA):
+            base = {_COL_SIZE: 92, _COL_ETA: 84}[column]
+            self.table.setColumnWidth(column, max(base, self._header_width(column)))
         self._fit_status_column()
+
+    def _header_width(self, column: int) -> int:
+        """Room for a column's caption: "Geschwindigkeit" is a lot longer than
+        "Speed"."""
+        header = self.table.horizontalHeader()
+        return QFontMetrics(header.font()).horizontalAdvance(t(_COLUMNS[column])) + 24
+
+    def _sort_by(self, column: int) -> None:
+        """A click on a header: ascending, descending, back to queue order.
+        Only columns that hold still - sorting by speed would shuffle the list
+        under the pointer twice a second."""
+        if column not in (_COL_NAME, _COL_SIZE, _COL_STATUS):
+            return
+        if self._sort is None or self._sort[0] != column:
+            self._sort = (column, False)
+        elif not self._sort[1]:
+            self._sort = (column, True)
+        else:
+            self._sort = None
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(self._sort is not None)
+        if self._sort is not None:
+            order = Qt.SortOrder.DescendingOrder if self._sort[1] else Qt.SortOrder.AscendingOrder
+            header.setSortIndicator(column, order)
+        self.refresh()
+
+    def _sorted(self, views: list[JobView]) -> list[JobView]:
+        if self._sort is None:
+            return views
+        column, descending = self._sort
+
+        def key(view: JobView) -> tuple[object, ...]:
+            if column == _COL_SIZE:
+                return (view.total_size or 0,)
+            if column == _COL_STATUS:
+                return (_STATUS_ORDER.index(view.status), view.display_name.casefold())
+            # "Part 2" before "Part 10".
+            parts = re.split(r"(\d+)", view.display_name.casefold())
+            return tuple((int(p), "") if p.isdecimal() else (-1, p) for p in parts if p)
+
+        return sorted(views, key=key, reverse=descending)
+
+    def _open_row(self, row: int, _column: int) -> None:
+        view = self._view_for_row(row)
+        if view is not None and view.status is JobStatus.COMPLETED:
+            self._open_view_file(view)
 
     def _fit_status_column(self) -> None:
         # Measure the actual styled font, including cell padding. Long queue
@@ -932,17 +1155,25 @@ class MainWindow(QMainWindow):
         running, Resume once it's all paused/stopped, Pause when nothing is
         selected."""
         views = self._selected_views()
-        resume = bool(views) and not any(
-            v.status in (JobStatus.DOWNLOADING, JobStatus.QUEUED) for v in views
-        )
+        # A finished file has nothing to pause or to resume.
+        finished = bool(views) and all(v.status is JobStatus.COMPLETED for v in views)
+        self._toggle_btn.setEnabled(not finished)
+        resume = bool(views) and not finished and not any(self._can_pause(v) for v in views)
         self._toggle_btn.set_icon_name("resume" if resume else "pause")
         label = t("Resume") if resume else t("Pause")
         self._toggle_btn.setToolTip(label)
         self._toggle_btn.setAccessibleName(label)
+        if self._toggle_btn.text():
+            self._toggle_btn.show_label(label)
+
+    @classmethod
+    def _can_pause(cls, view: JobView) -> bool:
+        """Working, waiting its turn, or failed and about to try again."""
+        return cls._effective_status(view) in (JobStatus.DOWNLOADING, JobStatus.QUEUED)
 
     def _pause_all(self) -> None:
         for view in list(self._last_views.values()):
-            if view.status in (JobStatus.DOWNLOADING, JobStatus.QUEUED):
+            if self._can_pause(view):
                 self._pause_job(view.id)
         self.refresh()
 
@@ -1021,7 +1252,10 @@ class MainWindow(QMainWindow):
         destroyed at exit, Qt would abort the process. These workers wrap
         bounded operations (a subprocess convert, a network resolve), so the
         wait terminates."""
+        self._save_geometry()
         self._shutting_down = True
+        if self._power_countdown is not None:
+            self._power_countdown.reject()
         if self._remote_service is not None:
             # Close phone connections first so no request reaches a dying window.
             self._remote_service.shutdown()
@@ -1044,7 +1278,12 @@ class MainWindow(QMainWindow):
         # clicks re-enter here and stack modal dialogs on top of each other.
         # The guard makes a re-entrant tick a no-op; any handoffs that arrived
         # meanwhile are simply claimed on the next poll after the modal closes.
-        if self._shutting_down or self._in_handoff:
+        if self._shutting_down:
+            return
+        # Links from a phone never open a dialog, so they don't wait for the
+        # one somebody left open on the PC either.
+        self._drain_phone_handoffs()
+        if self._in_handoff:
             return
         self._in_handoff = True
         try:
@@ -1052,19 +1291,27 @@ class MainWindow(QMainWindow):
         finally:
             self._in_handoff = False
 
+    def _drain_phone_handoffs(self) -> None:
+        phone = (remote_add.PHONE_SOURCE, remote_add.PHONE_LINKS_SOURCE)
+        for handoff in self.manager.db.claim_handoffs(phone):
+            self._add_from_phone(handoff)
+
+    def _add_from_phone(self, handoff: Handoff) -> None:
+        """A paired phone: no one is at the PC, so never a dialog."""
+        if handoff.source == remote_add.PHONE_SOURCE:
+            self._phone_adder().add(handoff)
+            return
+        # Many links from a phone: each its own unattended add, no picker.
+        for link in handoff.payload:
+            self._phone_adder().add(
+                replace(handoff, url=link, source=remote_add.PHONE_SOURCE, payload=())
+            )
+
     def _drain_handoffs(self) -> None:
         seen: set[str] = set()
         for handoff in self.manager.db.claim_handoffs():
-            if handoff.source == remote_add.PHONE_SOURCE:
-                # A paired phone: no one is at the PC, so never a dialog.
-                self._phone_adder().add(handoff)
-                continue
-            if handoff.source == remote_add.PHONE_LINKS_SOURCE:
-                # Many links from a phone: each its own unattended add, no picker.
-                for link in handoff.payload:
-                    self._phone_adder().add(
-                        replace(handoff, url=link, source=remote_add.PHONE_SOURCE, payload=())
-                    )
+            if handoff.source in (remote_add.PHONE_SOURCE, remote_add.PHONE_LINKS_SOURCE):
+                self._add_from_phone(handoff)  # came in since the check above
                 continue
             # One browser click can deposit the same URL many times (extension
             # retry / dual webRequest+onCreated). Claiming once still left a
@@ -1078,12 +1325,7 @@ class MainWindow(QMainWindow):
             if handoff.source == "focus":
                 # "Open GrabLine" from the extension: raise the window, and jump
                 # to a named page (e.g. settings) when one was requested.
-                if self.isMinimized():
-                    self.showNormal()
-                else:
-                    self.show()
-                self.raise_()
-                self.activateWindow()
+                self.bring_to_front()
                 if handoff.page_title:
                     self._switch_view(handoff.page_title)
             elif handoff.source == "gallery" and handoff.payload:
@@ -1642,9 +1884,13 @@ class MainWindow(QMainWindow):
             lambda _e: self._finish_add(url, *args, queue_id=queue_id, insecure=insecure),
         )
 
-    def _raise_to_front(self) -> None:
+    def bring_to_front(self) -> None:
         """Bring GrabLine forward so its dialog or panel is right there, the way
         IDM pops up when you start a download in the browser."""
+        # raise_() leaves a minimized window minimized, and a dialog of a
+        # minimized window opens where nobody sees it. Clearing just that flag
+        # keeps a maximized window maximized.
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -1700,7 +1946,7 @@ class MainWindow(QMainWindow):
                 # file/stream name+folder prompt) - so turning that one off to
                 # skip naming prompts can no longer also take away the quality
                 # panel with no way to get it back.
-                self._raise_to_front()
+                self.bring_to_front()
                 self._resolve_and_queue(url, page_title, None, fallbacks, headers)
             else:
                 # 'Start immediately': queue at the default quality, no panel, but
@@ -1722,7 +1968,11 @@ class MainWindow(QMainWindow):
             # Confirmation is deliberately off: no dialog, and the add keeps the
             # existing default behaviour (AUTO_QUEUE -> category queue, else the
             # configured default queue) rather than inventing a prompt.
-            dest = str(categories.dest_dir_for(self.settings.download_dir, name, enabled=True))
+            dest = str(
+                categories.dest_dir_for(
+                    self.settings.download_dir, name, enabled=self.settings.categories_enabled
+                )
+            )
             self._queue_download(url, name, dest, None, False, is_stream, headers, False)
             return
 
@@ -1733,11 +1983,12 @@ class MainWindow(QMainWindow):
             suggested_name=name,
             category=category,
             download_dir=str(self.settings.download_dir),
+            sort_into_folders=self.settings.categories_enabled,
             with_quality=False,
             queues=queue_choices(self.manager),
             parent=self,
         )
-        self._raise_to_front()
+        self.bring_to_front()
         if dialog.exec() != AddDownloadDialog.DialogCode.Accepted:
             self.statusBar().showMessage(t("Ready"))
             return
@@ -1987,7 +2238,7 @@ class MainWindow(QMainWindow):
                 # choosing, so Confirm doesn't pay for a second extraction.
                 prefetch_download_ready(
                     resolution.url,
-                    proxy=self.settings.proxy,
+                    proxy=self.settings.proxy_for(resolution.url),
                     session_browser=self.settings.session_browser or None,
                     headers=hdrs,
                     insecure=insecure or self.settings.insecure_ssl,
@@ -2012,7 +2263,7 @@ class MainWindow(QMainWindow):
         resolution = landed.get("resolution")
         if not accepted:
             if resolution is not None:
-                cancel_download_prefetch(url, self.settings.proxy)
+                cancel_download_prefetch(url, self.settings.proxy_for(url))
             return
         option = panel.selected_option()
         if option is None:
@@ -2020,7 +2271,7 @@ class MainWindow(QMainWindow):
         dest = self._ask_dest()
         if dest is None:
             if resolution is not None:
-                cancel_download_prefetch(url, self.settings.proxy)
+                cancel_download_prefetch(url, self.settings.proxy_for(url))
             return
         common: dict[str, Any] = {
             "dest_dir": dest or None,
@@ -2070,7 +2321,7 @@ class MainWindow(QMainWindow):
         corrects the file at completion regardless."""
         from app.core import titles
 
-        proxy = self.settings.proxy
+        proxy = self.settings.proxy_for(url)
 
         def done(result: object) -> None:
             title = str(result) if result else ""
@@ -2147,7 +2398,7 @@ class MainWindow(QMainWindow):
         if resolution.kind is JobKind.SMART and resolution.media is not None:
             prefetch_download_ready(
                 resolution.url,
-                proxy=self.settings.proxy,
+                proxy=self.settings.proxy_for(resolution.url),
                 session_browser=self.settings.session_browser or None,
                 headers=headers,
                 insecure=insecure or self.settings.insecure_ssl,
@@ -2155,7 +2406,7 @@ class MainWindow(QMainWindow):
         dest = self._ask_dest()
         if dest is None:
             if resolution.kind is JobKind.SMART and resolution.media is not None:
-                cancel_download_prefetch(resolution.url, self.settings.proxy)
+                cancel_download_prefetch(resolution.url, self.settings.proxy_for(resolution.url))
             return
         if resolution.kind is JobKind.SMART and resolution.playlist is not None:
             playlist_panel = PlaylistPanel(
@@ -2183,11 +2434,11 @@ class MainWindow(QMainWindow):
                 resolution.media, self, default_label=self.settings.video_default_quality
             )
             if quality_panel.exec() != QualityPanel.DialogCode.Accepted:
-                cancel_download_prefetch(resolution.url, self.settings.proxy)
+                cancel_download_prefetch(resolution.url, self.settings.proxy_for(resolution.url))
                 return
             option = quality_panel.selected_option()
             if option is None:
-                cancel_download_prefetch(resolution.url, self.settings.proxy)
+                cancel_download_prefetch(resolution.url, self.settings.proxy_for(resolution.url))
                 return
             self.manager.add_smart(
                 resolution.url,
@@ -2280,8 +2531,11 @@ class MainWindow(QMainWindow):
         # Right-click must never pop the drawer. Qt updates the selection on
         # the right-button PRESS itself - before customContextMenuRequested
         # runs - so the suppress flag alone missed it; also gate on the live
-        # mouse state.
-        if self._suppress_drawer or (QApplication.mouseButtons() & Qt.MouseButton.RightButton):
+        # mouse state. A drawer that is already open does follow: left behind,
+        # its Retry and Remove would act on a row that is no longer selected.
+        if (
+            self._suppress_drawer or (QApplication.mouseButtons() & Qt.MouseButton.RightButton)
+        ) and self._drawer.isHidden():
             return
         # A single selection opens the detail drawer; multi/empty closes it.
         if len(self._selected_ids) == 1:
@@ -2335,21 +2589,13 @@ class MainWindow(QMainWindow):
         self._optimistic_status.pop(job_id, None)
 
     def _cancel_selected(self) -> None:
-        for job_id in self._selected_job_ids():
-            self.manager.cancel(job_id)
-            self._optimistic_status[job_id] = JobStatus.CANCELLED
-        self.refresh()
+        self._cancel_jobs(self._selected_job_ids())
 
     def _remove_selected(self) -> None:
         """Remove the selected downloads from the list, whatever state they are
         in - a running one is cancelled and dropped. Completed files stay on
-        disk; a partial file is discarded with the job."""
-        job_ids = self._selected_job_ids()
-        for job_id in job_ids:
-            self.manager.remove(job_id, force=True)
-            self._removing.add(job_id)
-        if job_ids:
-            self.refresh()
+        disk; a partial file is discarded with the job, after asking."""
+        self._remove_jobs(self._selected_job_ids())
 
     def _clear_completed(self) -> None:
         for view in list(self._last_views.values()):
@@ -2373,6 +2619,9 @@ class MainWindow(QMainWindow):
         view = self._view_for_row(row)
         if view is None:
             return
+        if len(self._selected_ids) > 1 and view.id in self._selected_ids:
+            self._show_selection_menu(self._selected_job_ids(), position)
+            return
         # Select the row for the actions below, but never pop the details
         # drawer from a right-click - that is a left-click affordance.
         self._suppress_drawer = True
@@ -2385,7 +2634,7 @@ class MainWindow(QMainWindow):
 
         # Pause / Resume up top, one or the other depending on state, so the
         # most common control is the first thing under the cursor.
-        can_pause = view.status in (JobStatus.DOWNLOADING, JobStatus.QUEUED)
+        can_pause = self._can_pause(view)
         pause_action = menu.addAction(t("Pause"))
         pause_action.setVisible(can_pause)
         resume_label = t("Resume") if view.status is JobStatus.PAUSED else t("Start")
@@ -2393,6 +2642,8 @@ class MainWindow(QMainWindow):
         resume_action.setVisible(
             view.status in (JobStatus.PAUSED, JobStatus.FAILED, JobStatus.CANCELLED)
         )
+        cancel_action = menu.addAction(t("Cancel"))
+        cancel_action.setVisible(can_pause or view.status is JobStatus.PAUSED)
         menu.addSeparator()
 
         open_file = menu.addAction(t("Open file"))
@@ -2492,6 +2743,8 @@ class MainWindow(QMainWindow):
         elif chosen is resume_action:
             self._resume_job(view.id)
             self.refresh()
+        elif chosen is cancel_action:
+            self._cancel_jobs([view.id])
         elif chosen is open_file:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(file_path)))
         elif chosen is open_folder:
@@ -2550,9 +2803,60 @@ class MainWindow(QMainWindow):
         elif chosen is move_bottom:
             self.manager.move_to_bottom(view.id)
         elif chosen is remove:
-            self.manager.remove(view.id, force=True)
-            self._removing.add(view.id)
-            self.refresh()
+            self._remove_jobs([view.id])
+
+    def _show_selection_menu(self, job_ids: list[int], position: QPoint) -> None:
+        """The row menu for several downloads: only what makes sense for all of
+        them, applied to every one."""
+        views = [self._last_views[i] for i in job_ids if i in self._last_views]
+        statuses = {view.status for view in views}
+        menu = QMenu(self)
+        heading = menu.addAction(t("{count} downloads selected", count=len(views)))
+        heading.setEnabled(False)
+        menu.addSeparator()
+        running = (JobStatus.DOWNLOADING, JobStatus.QUEUED)
+        stopped = (JobStatus.PAUSED, JobStatus.FAILED, JobStatus.CANCELLED)
+        pause = menu.addAction(t("Pause"))
+        pause.setEnabled(bool(statuses.intersection(running)))
+        resume = menu.addAction(t("Resume"))
+        resume.setEnabled(bool(statuses.intersection(stopped)))
+        cancel = menu.addAction(t("Cancel"))
+        cancel.setEnabled(bool(statuses.intersection((*running, JobStatus.PAUSED))))
+        menu.addSeparator()
+        copy_urls = menu.addAction(t("Copy URLs"))
+        limit = menu.addAction(t("Limit speed…"))
+        limit.setEnabled(statuses != {JobStatus.COMPLETED})
+        queue_menu = menu.addMenu(t("Queue"))
+        queues: dict[QAction, int | None] = {queue_menu.addAction(t("Default")): None}
+        for queue in self.manager.list_queues():
+            queues[queue_menu.addAction(queue.name)] = queue.id
+        menu.addSeparator()
+        remove = menu.addAction(t("Remove from list"))
+        chosen = menu.exec(self.table.viewport().mapToGlobal(position))
+        if chosen is pause:
+            for view in views:
+                if view.status in running:
+                    self._pause_job(view.id)
+        elif chosen is resume:
+            for view in views:
+                if view.status in stopped:
+                    self._resume_job(view.id)
+        elif chosen is cancel:
+            self._cancel_jobs([v.id for v in views if v.status in (*running, JobStatus.PAUSED)])
+        elif chosen is copy_urls:
+            text = "\n".join(view.url for view in views)
+            if self.clipboard_suppressor is not None:
+                self.clipboard_suppressor(text)
+            QGuiApplication.clipboard().setText(text)
+            self.statusBar().showMessage(t("URL copied"), 3000)
+        elif chosen is limit:
+            self._limit_speed(*views)
+        elif chosen in queues:
+            for view in views:
+                self.manager.set_job_queue(view.id, queues[chosen])
+        elif chosen is remove:
+            self._remove_jobs(job_ids)
+        self.refresh()
 
     def _busy_begin(self) -> None:
         self._busy_ops += 1
@@ -2891,7 +3195,9 @@ class MainWindow(QMainWindow):
     def _inspect_url_prompt(self) -> None:
         url, accepted = QInputDialog.getText(self, t("Inspect URL"), t("URL to inspect:"))
         if accepted and url.strip():
-            InspectorDialog(url.strip(), proxy=self.settings.proxy, parent=self).exec()
+            InspectorDialog(
+                url.strip(), proxy=self.settings.proxy_for(url.strip()), parent=self
+            ).exec()
 
     def _inspect_job(self, view: JobView, file_path: Path) -> None:
         mirrors = ()
@@ -2905,7 +3211,7 @@ class MainWindow(QMainWindow):
             view.url,
             mirrors=mirrors,
             checksum_work=checksum_work,
-            proxy=self.settings.proxy,
+            proxy=self.settings.proxy_for(view.url),
             parent=self,
         ).exec()
 
@@ -3033,7 +3339,9 @@ class MainWindow(QMainWindow):
         self._run_file_op(
             lambda: torrent_engine.magnet_from_torrent(
                 torrent_engine.fetch_torrent_bytes(
-                    view.url, proxy=self.settings.proxy, insecure=self.settings.insecure_ssl
+                    view.url,
+                    proxy=self.settings.proxy_for(view.url),
+                    insecure=self.settings.insecure_ssl,
                 )
             ),
             done,
@@ -3066,7 +3374,7 @@ class MainWindow(QMainWindow):
             lambda: torrent_engine.parse_torrent(
                 torrent_engine.fetch_torrent_bytes(
                     source,
-                    proxy=self.settings.proxy,
+                    proxy=self.settings.proxy_for(source),
                     insecure=self.settings.insecure_ssl,
                 )
             ),
@@ -3345,14 +3653,14 @@ class MainWindow(QMainWindow):
         if not feeds:
             return
         seen = set(self.settings.rss_seen)
-        proxy = self.settings.proxy
+        proxy_for = self.settings.proxy_for
 
         def work() -> object:
             found: list[tuple[str, str]] = []  # (guid, link)
             for line in feeds:
                 url, needle = rss.parse_feed_line(line)
                 try:
-                    items = rss.fetch_feed(url, proxy=proxy)
+                    items = rss.fetch_feed(url, proxy=proxy_for(url))
                 except DownloadError:
                     continue  # a dead feed shouldn't spam errors every poll
                 for item in rss.matching_items(items, needle):
@@ -3391,13 +3699,16 @@ class MainWindow(QMainWindow):
         if accepted:
             self.manager.set_job_connections(view.id, connections)
 
-    def _limit_speed(self, view: JobView) -> None:
+    def _limit_speed(self, *views: JobView) -> None:
+        view = views[0]
         kbps, accepted = QInputDialog.getInt(
             self,
             t("Limit speed"),
             t(
                 "Max speed for this download in KB/s\n(0 = no limit)\n{name}",
-                name=view.display_name,
+                name=view.display_name
+                if len(views) == 1
+                else t("{count} downloads selected", count=len(views)),
             ),
             value=view.speed_limit_kbps,
             minValue=0,
@@ -3405,7 +3716,8 @@ class MainWindow(QMainWindow):
             step=256,
         )
         if accepted:
-            self.manager.set_job_speed(view.id, kbps)
+            for each in views:
+                self.manager.set_job_speed(each.id, kbps)
 
     # ------------------------------------------------------------- refresh
 
@@ -3430,6 +3742,7 @@ class MainWindow(QMainWindow):
         self._update_speed_line(views)
         self._last_views = {view.id: view for view in views}
         self._update_status_info(views)
+        views = self._sorted(views)
         # Keep completion notifications and speed history alive on other
         # pages, but defer download-table work until it is actually visible.
         if self._current_page != "downloads":
@@ -3530,17 +3843,16 @@ class MainWindow(QMainWindow):
 
     def _detect_transitions(self, views: list[JobView]) -> None:
         """Notify on newly finished downloads and when the queue drains."""
-        active_now = False
         for view in views:
             previous = self._prev_status.get(view.id)
-            if view.status in (JobStatus.DOWNLOADING, JobStatus.QUEUED):
-                active_now = True
             if (
                 previous is not None
                 and previous is not JobStatus.FAILED
-                and view.status is JobStatus.FAILED
+                and self._effective_status(view) is JobStatus.FAILED
             ):
-                self.job_failed.emit(view.display_name, view.error or t("download failed"))
+                self.job_failed.emit(
+                    view.display_name, friendly.describe(view.error) or t("download failed")
+                )
             just_completed = (
                 previous is not None
                 and previous is not JobStatus.COMPLETED
@@ -3577,10 +3889,71 @@ class MainWindow(QMainWindow):
                         ),
                         extract_failed,
                     )
-        if self._was_active and not active_now:
-            self.queue_drained.emit()
-        self._was_active = active_now
-        self._prev_status = {view.id: view.status for view in views}
+        self._detect_drain(views)
+        self._prev_status = {view.id: self._effective_status(view) for view in views}
+
+    @staticmethod
+    def _effective_status(view: JobView) -> JobStatus:
+        """A failed download about to be retried is still on its way."""
+        if view.status is JobStatus.FAILED and view.unsettled:
+            return JobStatus.QUEUED
+        return view.status
+
+    def _detect_drain(self, views: list[JobView]) -> None:
+        """Announce the moment the last download is done.
+
+        Done, not merely stopped: this can shut the computer down, so pausing,
+        cancelling or removing the last download must not count, nor a failure
+        that will be retried.
+        """
+        working = {
+            view.id
+            for view in views
+            if view.unsettled or view.status in (JobStatus.DOWNLOADING, JobStatus.QUEUED)
+        }
+        left = self._working - working
+        self._working = working
+        outcome = {view.id: view.status for view in views if view.id in left}
+        self._failed_since_idle |= {i for i, s in outcome.items() if s is JobStatus.FAILED}
+        self._failed_since_idle -= working
+        if working:
+            if self._power_countdown is not None:
+                self._power_countdown.reject()  # something new started
+            return
+        done = (JobStatus.COMPLETED, JobStatus.FAILED)
+        if left and all(outcome.get(job_id) in done for job_id in left):
+            failed = len(self._failed_since_idle)
+            self._failed_since_idle = set()
+            self.queue_drained.emit(failed)
+
+    def start_power_countdown(self, action: str, run: Callable[[], object]) -> None:
+        """Sleep, hibernate or shut down after a minute the user can use to
+        stop it. Not modal, and on top: they may be in another program."""
+        if self._power_countdown is not None:
+            return
+        dialog = PowerCountdown(action, self if self.isVisible() else None)
+        self._power_countdown = dialog
+
+        def finished(result: int) -> None:
+            self._power_countdown = None
+            dialog.deleteLater()
+            if result == PowerCountdown.DialogCode.Accepted and not self._shutting_down:
+                run()
+
+        dialog.finished.connect(finished)
+        dialog.start()
+
+    def show_notice(self, text: str) -> None:
+        """A message that waits to be read without holding anything up."""
+        box = QMessageBox(QMessageBox.Icon.Warning, "GrabLine", text, parent=self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.setModal(False)
+        box.show()
+
+    def reveal_file(self, path: Path) -> None:
+        """Show a finished file in the file manager (a click on its notice)."""
+        if not reveal.open_folder(path):
+            self.statusBar().showMessage(t("Could not open the folder"), 3000)
 
     def _apply_filter(self) -> None:
         needle = self.search_box.text().strip().lower()
@@ -3734,7 +4107,7 @@ class MainWindow(QMainWindow):
         if pill is not None:
             previous = pill.full_text()
             pill.set_status(view.status.value, view.queue_name)
-            pill.setToolTip(plain_tooltip(view.error or pill.full_text()))
+            pill.setToolTip(plain_tooltip(friendly.describe(view.error) or pill.full_text()))
             if pill.full_text() != previous:
                 self._status_width_dirty = True
 
@@ -3864,6 +4237,10 @@ class MainWindow(QMainWindow):
             6000,
         )
 
+    def _save_geometry(self) -> None:
+        with contextlib.suppress(sqlite3.Error):  # closing goes on regardless
+            self.settings.window_geometry = bytes(self.saveGeometry().data())
+
     def _active_download_count(self) -> int:
         return sum(1 for v in self._last_views.values() if v.status is JobStatus.DOWNLOADING)
 
@@ -3876,6 +4253,7 @@ class MainWindow(QMainWindow):
             # the window after that): nothing left to ask, just close.
             event.accept()
             return
+        self._save_geometry()
         if to_tray:
             event.ignore()
             self.hide()

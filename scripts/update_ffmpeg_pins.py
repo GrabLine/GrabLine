@@ -2,8 +2,8 @@
 """Regenerate app/core/ffmpeg_pins.py from official upstream FFmpeg releases.
 
 Sources (S5: official releases over HTTPS, pinned SHA-256):
-- Windows / Linux: BtbN/FFmpeg-Builds: the most recent *dated* autobuild tag
-  (immutable, unlike the rolling "latest" tag). Asset SHA-256 comes from the
+- Windows / Linux: BtbN/FFmpeg-Builds: the most recent *month-end* autobuild tag
+  (daily tags are deleted after two weeks, "latest" keeps changing). Asset SHA-256 comes from the
   GitHub API's digest field.
 - macOS: evermeet.cx: versioned (immutable) URLs. The API publishes GPG sigs
   but no SHA-256, so this script downloads each archive and hashes it here;
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -24,7 +24,7 @@ import httpx
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PINS_FILE = REPO_ROOT / "app" / "core" / "ffmpeg_pins.py"
 
-BTBN_RELEASES = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=10"
+BTBN_RELEASES = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=60"
 EVERMEET_INFO = "https://evermeet.cx/ffmpeg/info/{tool}/release"
 
 # platform key -> substring that identifies the BtbN asset
@@ -59,9 +59,20 @@ PINS: dict[str, tuple[PinnedArchive, ...]] = {{
 '''
 
 
+def is_kept(tag: str) -> bool:
+    """True for a build that stays online. Daily builds are deleted after about
+    two weeks; only the last one of each month is kept (about two years). A
+    pinned daily build therefore 404s for everybody soon after a release."""
+    try:
+        day = datetime.strptime(tag[:20], "autobuild-%Y-%m-%d")
+    except ValueError:
+        return False
+    return (day + timedelta(days=1)).month != day.month
+
+
 def btbn_pins(client: httpx.Client) -> tuple[str, dict[str, tuple[str, str]]]:
     releases = client.get(BTBN_RELEASES).raise_for_status().json()
-    release = next(r for r in releases if r["tag_name"].startswith("autobuild-"))
+    release = next(r for r in releases if is_kept(r["tag_name"]))
     tag = release["tag_name"]
     pins: dict[str, tuple[str, str]] = {}
     for platform, marker in BTBN_ASSETS.items():

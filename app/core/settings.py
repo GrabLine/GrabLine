@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 from app.core import paths
 from app.db.database import Database
@@ -21,17 +23,76 @@ _AFTER_QUEUE_ACTIONS = ("nothing", "quit", "sleep", "shutdown", "hibernate", "lo
 #: Records of things already done to this machine, not preferences - see reset().
 _KEEP_ON_RESET = ("setup_seen", "host_registered")
 
-#: Settings keys dropped entirely from an export - plaintext API keys.
-_EXPORT_DROP = ("virustotal_key", "safebrowsing_key")
+#: Secrets an export must never hold, in plain text or at all.
+_SECRETS = ("virustotal_key", "safebrowsing_key", "archive_passwords")
+#: A file from someone else must not start a program or switch off certificate
+#: checking here, so these are neither written to an export nor taken from one.
+_NEVER_FROM_A_FILE = ("script_on_complete", "ffmpeg_path", "insecure_ssl")
+#: Off by default; an import can switch these on but not off.
+_PROTECTIONS = ("scan_downloads", "scan_before_extract", "enforce_https")
+#: Facts about this machine and its history, not preferences: they mean nothing
+#: on another PC, and a pinned certificate must come from the user, not a file.
+_THIS_MACHINE = (
+    "trusted_certificates",
+    "host_registered",
+    "setup_seen",
+    "tray_hint_shown",
+    "window_geometry",
+    "rss_seen",
+    "torrent_watch_seen",
+)
+
+
+class _KeyRecorder:
+    """Stands in for the database to learn which keys Settings reads."""
+
+    def __init__(self) -> None:
+        self.keys: set[str] = set()
+
+    def get_setting(self, key: str) -> None:
+        self.keys.add(key)
+
+
+@lru_cache(maxsize=1)
+def portable_keys() -> frozenset[str]:
+    """Every setting that may travel in an export file. Built from the
+    properties themselves, so a new setting is covered without a list here -
+    and everything else in the table (the phone listener's switches and
+    secrets, saved cloud logins) stays out by default."""
+    recorder = _KeyRecorder()
+    settings = Settings(cast("Database", recorder))
+    for name, member in vars(Settings).items():
+        if isinstance(member, property) and name != "db":
+            getattr(settings, name)
+    return frozenset(recorder.keys.difference(_SECRETS, _NEVER_FROM_A_FILE, _THIS_MACHINE))
+
+
+def importable(payload: Mapping[object, object], proxy_now: str | None) -> dict[str, str]:
+    """The settings of an export file this version knows, ready to store.
+    An export holds the proxy without its login; importing it back must not
+    take the login away from the same proxy in use now."""
+    from app.core import net
+
+    known = portable_keys()
+    out = {str(k): str(v) for k, v in payload.items() if k in known and isinstance(v, str)}
+    # Someone else's file may add protection here, never take it away.
+    for name in _PROTECTIONS:
+        if out.get(name) != "1":
+            out.pop(name, None)
+    proxy = out.get("proxy")
+    if proxy and (net.validate_proxy(proxy) or proxy == net.redact_credentials(proxy_now or "")):
+        del out["proxy"]
+    return out
 
 
 def sanitized_export(raw: Mapping[str, str]) -> dict[str, str]:
-    """A settings dict safe to write to a shareable file: API keys removed and
-    any credentials embedded in the proxy URL redacted (CWE-312 / CWE-522).
-    Everything else is carried through unchanged."""
+    """A settings dict safe to write to a shareable file: only preferences, no
+    API keys or archive passwords, and any credentials embedded in the proxy
+    URL redacted (CWE-312 / CWE-522)."""
     from app.core import net
 
-    out = {k: v for k, v in raw.items() if k not in _EXPORT_DROP}
+    known = portable_keys()
+    out = {k: v for k, v in raw.items() if k in known}
     if out.get("proxy"):
         out["proxy"] = net.redact_credentials(out["proxy"])
     return out
@@ -87,6 +148,18 @@ class Settings:
     @download_dir.setter
     def download_dir(self, value: Path | str) -> None:
         self._db.set_setting("download_dir", str(value))
+
+    @property
+    def window_geometry(self) -> bytes:
+        """Size, position and maximized state of the window when last closed."""
+        try:
+            return bytes.fromhex(self._db.get_setting("window_geometry") or "")
+        except ValueError:
+            return b""
+
+    @window_geometry.setter
+    def window_geometry(self, value: bytes) -> None:
+        self._db.set_setting("window_geometry", value.hex())
 
     @property
     def categories_enabled(self) -> bool:
@@ -1153,6 +1226,13 @@ class Settings:
     def proxy_bypass(self, value: Sequence[str]) -> None:
         deduped = list(dict.fromkeys(v.strip().lower() for v in value if v.strip()))
         self._db.set_setting("proxy_bypass", json.dumps(deduped))
+
+    def proxy_for(self, url: str) -> str | None:
+        """The proxy to use for ``url``: none for a host on the direct list."""
+        from app.core import net
+
+        proxy = self.proxy
+        return None if proxy and net.bypasses_proxy(url, self.proxy_bypass) else proxy
 
     @property
     def user_agent(self) -> str:

@@ -78,7 +78,7 @@ class BatchImportThread(QThread):
             url,
             use_session=self._settings.use_browser_session,
             session_browser=self._settings.session_browser,
-            proxy=self._settings.proxy,
+            proxy=self._settings.proxy_for(url),
             insecure=self._insecure or self._settings.insecure_ssl,
         )
         if resolution.kind is None:

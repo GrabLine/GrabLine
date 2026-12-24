@@ -359,10 +359,10 @@ class QueueView(QWidget):
             tooltip=t("Resume queue") if queue.paused else t("Pause queue"),
         )
         toggle.clicked.connect(lambda: self._toggle_paused(queue))
-        up = components.IconButton("export", "", tooltip=t("Move up the running order"))
+        up = components.IconButton("move-up", "", tooltip=t("Move up the running order"))
         up.setEnabled(not first)
         up.clicked.connect(lambda: self._move(queue.id, -1))
-        down = components.IconButton("import", "", tooltip=t("Move down the running order"))
+        down = components.IconButton("move-down", "", tooltip=t("Move down the running order"))
         down.setEnabled(not last)
         down.clicked.connect(lambda: self._move(queue.id, 1))
         edit = components.IconButton("settings", "", tooltip=t("Queue settings"))

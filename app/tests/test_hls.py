@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from app.core.errors import DownloadError
 from app.core.models import JobKind, JobStatus
 from app.db.database import Database
 from app.engines.hls import HlsDownload
@@ -40,7 +41,43 @@ def _failing_ffmpeg(dest: Path) -> Path:
     return stub
 
 
-def test_hls_requires_ffmpeg(db: Database, dest: Path):
+def test_a_first_stream_fetches_ffmpeg_by_itself(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fetched: list[str | None] = []
+
+    def install(*, proxy: str | None = None) -> Path:
+        fetched.append(proxy)
+        return dest / "ffmpeg"
+
+    monkeypatch.setattr("app.engines.hls.ensure_ffmpeg", install)
+    job = _hls_job(db, "http://127.0.0.1:1/x.m3u8", dest)
+    task = HlsDownload(db, job, ffmpeg_path=None, proxy="http://p:1")
+    task._ensure_ffmpeg()
+    assert task.ffmpeg_path == str(dest / "ffmpeg")
+    task._ensure_ffmpeg()
+    assert fetched == ["http://p:1"]
+
+
+def test_pausing_while_ffmpeg_is_fetched_pauses(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    job = _hls_job(db, "http://127.0.0.1:1/x.m3u8", dest)
+    task = HlsDownload(db, job, ffmpeg_path=None)
+
+    def install(**kwargs: object) -> Path:
+        task.pause()
+        return dest / "ffmpeg"
+
+    monkeypatch.setattr("app.engines.hls.ensure_ffmpeg", install)
+    assert task.run() is JobStatus.PAUSED
+
+
+def test_hls_requires_ffmpeg(db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch):
+    def offline(**kwargs: object) -> Path:
+        raise DownloadError("offline")
+
+    monkeypatch.setattr("app.engines.hls.ensure_ffmpeg", offline)
     job = _hls_job(db, "http://127.0.0.1:1/x.m3u8", dest)
     status = HlsDownload(db, job, ffmpeg_path=None).run()
     assert status is JobStatus.FAILED

@@ -29,12 +29,12 @@ class GrabLineTray(QSystemTrayIcon):
             app.quit()
 
     def _toggle_window(self) -> None:
-        if self._window.isVisible():
+        # A minimized window counts as visible to Qt; hiding it there made the
+        # first click seem to do nothing.
+        if self._window.isVisible() and not self._window.isMinimized():
             self._window.hide()
         else:
-            self._window.show()
-            self._window.raise_()
-            self._window.activateWindow()
+            self._window.bring_to_front()
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

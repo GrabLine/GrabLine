@@ -15,8 +15,11 @@ import contextlib
 import os
 import plistlib
 import shlex
+import subprocess
 import sys
 from pathlib import Path
+
+from app.core import proc
 
 # The brand name the menu entry shows.
 DISPLAY_NAME = "GrabLine"
@@ -51,12 +54,44 @@ def launch_command(*, minimized: bool = False, windowless: bool = False) -> list
     return command
 
 
+def start_app() -> bool:
+    """Open GrabLine from its browser helper, as a program of its own. False
+    if it could not be started."""
+    if getattr(sys, "frozen", False):
+        # The helper is a second program beside GrabLine itself.
+        suffix = ".exe" if sys.platform == "win32" else ""
+        command = [str(Path(sys.executable).with_name(f"grabline{suffix}"))]
+    else:
+        command = launch_command(windowless=True)
+    attempts = [0]
+    if sys.platform == "win32":
+        # The browser ends everything its helper started when the helper
+        # closes, so leave its group - where the browser allows that.
+        detached = subprocess.DETACHED_PROCESS
+        attempts = [detached | subprocess.CREATE_BREAKAWAY_FROM_JOB, detached]
+    for flags in attempts:
+        with contextlib.suppress(OSError):
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=proc.clean_env(),
+                cwd=None if getattr(sys, "frozen", False) else str(Path(__file__).parents[2]),
+                creationflags=flags,
+                start_new_session=sys.platform != "win32",
+            )
+            return True
+    return False
+
+
 def _exec_line(command: list[str]) -> str:
     """A shell command line for the platform. Windows Run keys and .bat use
     double quotes; POSIX shells (and freedesktop Exec) use shlex quoting."""
     if sys.platform == "win32":  # pragma: no cover - windows-only
         return " ".join(f'"{part}"' if " " in part else part for part in command)
-    return " ".join(shlex.quote(part) for part in command)
+    else:
+        return " ".join(shlex.quote(part) for part in command)
 
 
 def _xdg_data_home() -> Path:
@@ -138,15 +173,19 @@ def install_menu_entry(icon_png: bytes | None = None) -> Path | None:
     elsewhere - the Windows installer and macOS app bundle own that job).
     Safe to call on every startup: rewrites only when something changed,
     so a moved venv heals itself."""
-    if sys.platform != "linux" or packaged_install():
+    if sys.platform == "linux":
+        if packaged_install():
+            return None
+        icon = _icon_path()
+        if icon_png is not None and (not icon.exists() or icon.read_bytes() != icon_png):
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            icon.write_bytes(icon_png)
+        entry = _menu_entry_path()
+        shown = icon if icon.exists() else None
+        _write_if_changed(entry, _desktop_entry(launch_command(), icon=shown))
+        return entry
+    else:
         return None
-    icon = _icon_path()
-    if icon_png is not None and (not icon.exists() or icon.read_bytes() != icon_png):
-        icon.parent.mkdir(parents=True, exist_ok=True)
-        icon.write_bytes(icon_png)
-    entry = _menu_entry_path()
-    _write_if_changed(entry, _desktop_entry(launch_command(), icon=icon if icon.exists() else None))
-    return entry
 
 
 # -------------------------------------------------------------- autostart
@@ -164,7 +203,8 @@ def autostart_enabled() -> bool:
                 return True
         except OSError:
             return False
-    return _autostart_path().exists()
+    else:
+        return _autostart_path().exists()
 
 
 def set_autostart(enabled: bool) -> None:
@@ -184,29 +224,30 @@ def set_autostart(enabled: bool) -> None:
             else:
                 with contextlib.suppress(OSError):
                     winreg.DeleteValue(key, APP_NAME)
-        return
-    path = _autostart_path()
-    if not enabled:
-        path.unlink(missing_ok=True)
-        return
-    if sys.platform == "darwin":
-        payload = plistlib.dumps(
-            {"Label": _MAC_LABEL, "ProgramArguments": command, "RunAtLoad": True}
-        ).decode()
-        _write_if_changed(path, payload)
-        return
-    icon = _icon_path()
-    _write_if_changed(
-        path,
-        _desktop_entry(command, icon=icon if icon.exists() else None, autostart=True),
-    )
+    else:
+        path = _autostart_path()
+        if not enabled:
+            path.unlink(missing_ok=True)
+            return
+        if sys.platform == "darwin":
+            payload = plistlib.dumps(
+                {"Label": _MAC_LABEL, "ProgramArguments": command, "RunAtLoad": True}
+            ).decode()
+            _write_if_changed(path, payload)
+            return
+        icon = _icon_path()
+        _write_if_changed(
+            path,
+            _desktop_entry(command, icon=icon if icon.exists() else None, autostart=True),
+        )
 
 
 def restart_current() -> bool:
     """Spawn a fresh GrabLine process for this install, then return True so the
     caller can quit the running one. Used when a setting (e.g. language) needs a
     clean UI rebuild. Returns False if the new process could not be started."""
-    command = launch_command()
+    # The new copy waits for this one to finish closing (see __main__).
+    command = [*launch_command(), "--restarted"]
     try:
         # Prefer Qt's detached spawn when a QApplication is alive (GUI path);
         # fall back to subprocess for tests / non-Qt callers.

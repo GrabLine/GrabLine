@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -611,13 +612,11 @@ def test_a_command_event_keeps_the_event_sequence(env: Env) -> None:
 def test_a_command_that_gave_up_waiting_is_never_sent_later(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.remote import listener as listener_module
-
     rig = Rig(env)
     client = rig.login(["phone"])
     rig.seed()
     queue = env.service.listener
-    monkeypatch.setattr(listener_module, "COMMAND_WAIT_S", 0.05)
+    env.service.command_timeout_ms = 50
     # The listener thread is busy: the command waits behind this.
     gate = threading.Event()
 
@@ -625,8 +624,10 @@ def test_a_command_that_gave_up_waiting_is_never_sent_later(
         gate.wait(5)
 
     queue._post(block)
-    result = queue.send_phone_command(rig.device, 1, "pause", 12)
-    assert result == "failed"
+    started = time.monotonic()
+    command = env.service.send_phone_command(rig.device, 12, "pause")
+    assert time.monotonic() - started < 0.5  # the window never waits for the listener
+    assert pump(lambda: rig.finished == [(command, "timeout", "")])
     # Now the thread catches up and runs the old work: it must do nothing.
     gate.set()
     settle(0.3)
@@ -640,7 +641,7 @@ def test_the_service_reports_a_command_that_could_not_be_queued_once(
     rig = Rig(env)
     rig.login(["phone"])
     rig.seed()
-    monkeypatch.setattr(env.service.listener, "send_phone_command", lambda *a: "failed")
+    monkeypatch.setattr(env.service.listener, "_phone_command", lambda *a: "failed")
     command = env.service.send_phone_command(rig.device, 12, "pause")
     assert pump(lambda: rig.finished == [(command, "offline", "")])
     env.service.command_timeout_ms = 50
@@ -685,11 +686,9 @@ def test_the_implicit_direction_marks_are_covered_too() -> None:
     assert neutralise("x\u200ey\u200fz\u061c") == "x\ufffdy\ufffdz\ufffd"
 
 
-def test_a_failing_command_run_releases_the_waiting_caller_at_once(
+def test_a_failing_command_run_is_reported_at_once(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import time as _time
-
     rig = Rig(env)
     rig.login(["phone"])
     rig.seed()
@@ -699,6 +698,5 @@ def test_a_failing_command_run_releases_the_waiting_caller_at_once(
         raise RuntimeError("boom")
 
     monkeypatch.setattr(queue, "_phone_command", boom)
-    started = _time.monotonic()
-    assert queue.send_phone_command(rig.device, 1, "pause", 12) == "failed"
-    assert _time.monotonic() - started < 2.0  # not the 5 s wait
+    command = env.service.send_phone_command(rig.device, 12, "pause")
+    assert pump(lambda: rig.finished == [(command, "offline", "")])  # not the 15 s timeout

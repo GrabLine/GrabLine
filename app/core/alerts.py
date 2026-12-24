@@ -33,25 +33,25 @@ def _play(sound_file: str) -> None:
                 winsound.PlaySound(sound_file, winsound.SND_FILENAME | winsound.SND_ASYNC)
             else:
                 winsound.MessageBeep()
-            return
-        if sys.platform == "darwin":
-            path = sound_file or _MAC_DEFAULT
-            subprocess.run(["afplay", path], timeout=15, env=proc.clean_env())  # arg list (S1)
-            return
-        path = sound_file or _LINUX_DEFAULT
-        if not Path(path).is_file():
-            log.info("no completion sound file at %s", path)
-            return
-        for player in ("paplay", "aplay", "ffplay"):
-            tool = shutil.which(player)
-            if tool is None:
-                continue
-            command = [tool, path]
-            if player == "ffplay":
-                command = [tool, "-nodisp", "-autoexit", "-loglevel", "quiet", path]
-            subprocess.run(command, timeout=15, env=proc.clean_env())
-            return
-        log.info("no audio player found for the completion sound")
+        else:
+            if sys.platform == "darwin":
+                path = sound_file or _MAC_DEFAULT
+                subprocess.run(["afplay", path], timeout=15, env=proc.clean_env())  # arg list (S1)
+                return
+            path = sound_file or _LINUX_DEFAULT
+            if not Path(path).is_file():
+                log.info("no completion sound file at %s", path)
+                return
+            for player in ("paplay", "aplay", "ffplay"):
+                tool = shutil.which(player)
+                if tool is None:
+                    continue
+                command = [tool, path]
+                if player == "ffplay":
+                    command = [tool, "-nodisp", "-autoexit", "-loglevel", "quiet", path]
+                subprocess.run(command, timeout=15, env=proc.clean_env())
+                return
+            log.info("no audio player found for the completion sound")
     except Exception:  # never let a sound break a download flow
         log.warning("completion sound failed", exc_info=True)
 

@@ -66,6 +66,8 @@ _PATHS: dict[str, str] = {
     "rename": "M3 11l6-6 2 2-6 6H3v-2z|M9 4l2 2|M3 14h10",
     "inspect": "M6.5 11a4.5 4.5 0 100-9 4.5 4.5 0 000 9z|M10.5 10.5L14 14|M6.5 4.5v4M4.5 6.5h4",
     "chevron-right": "M6 4l4 4-4 4",
+    "move-up": "M8 13V3|M4 7l4-4 4 4",
+    "move-down": "M8 3v10|M4 9l4 4 4-4",
     "check": "M3 8.5L6.5 12 13 4",
     "globe": (
         "M8 2a6 6 0 100 12A6 6 0 008 2z|M2 8h12"

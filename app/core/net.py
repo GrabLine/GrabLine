@@ -14,7 +14,7 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -213,6 +213,13 @@ def validate_proxy(url: str) -> str | None:
     if not parts.hostname:
         return "The proxy address needs a host, e.g. socks5://127.0.0.1:1080"
     return None
+
+
+def bypasses_proxy(url: str, bypass_hosts: Sequence[str]) -> bool:
+    """Is this URL's host (or a parent domain of it) on the "connect directly"
+    list? Same matching as ``build_client``'s bypass mounts."""
+    host = host_of(url) or ""
+    return any(host == entry or host.endswith(f".{entry}") for entry in bypass_hosts if entry)
 
 
 def redact_credentials(url: str) -> str:
@@ -660,7 +667,9 @@ def refuse_if_link_local(url: str, *, what: str = "this address") -> None:
         raise ValueError(f"refusing to follow {what} to a link-local address ({host})")
 
 
-def peer_fingerprint(host: str, port: int = 443, timeout: float = 10.0) -> str | None:
+def peer_fingerprint(
+    host: str, port: int = 443, timeout: float = 10.0, *, proxy: str | None = None
+) -> str | None:
     """The SHA-256 fingerprint of ``host``'s TLS certificate, or None.
 
     Deliberately handshakes *without* verification: the whole point is to read
@@ -668,25 +677,35 @@ def peer_fingerprint(host: str, port: int = 443, timeout: float = 10.0) -> str |
     user who accepted one self-signed certificate is told when it becomes a
     different one. Same shape as the SSH host-key fingerprint, and readable in
     the same places (``openssl s_client``, a browser's certificate viewer).
+
+    ``proxy`` is the one the download itself uses: asking directly would show
+    another certificate than the download meets, or none at all. Only an
+    ``https://`` proxy cannot carry this check; the host is then asked directly,
+    because skipping the check would hide a changed certificate.
     """
     import base64
     import hashlib
     import ssl as ssl_mod
 
+    from app.core import proxysocket
+    from app.core.errors import DownloadError
+
     # The non-verifying context comes from the same factory every other
     # unverified connection in the app uses, rather than being assembled here:
     # one place in the tree relaxes TLS, and it is reached only through the
     # user's explicit opt-in.
+    if (proxy or "").lower().startswith("https://"):
+        proxy = None
     context = ssl_context(verify=False)
     if not isinstance(context, ssl_mod.SSLContext):  # pragma: no cover - httpx moved
         return None
     try:
         with (
-            socket.create_connection((host, port), timeout=timeout) as raw,
+            proxysocket.open_connection(proxy, host, port, timeout=timeout) as raw,
             context.wrap_socket(raw, server_hostname=host) as tls,
         ):
             der = tls.getpeercert(binary_form=True)
-    except (OSError, ssl_mod.SSLError):
+    except (OSError, ssl_mod.SSLError, DownloadError):
         return None
     if not der:
         return None
