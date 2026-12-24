@@ -99,8 +99,13 @@ class GalleryPanel(chrome.Dialog):
         self.grid.setGridSize(QSize(_THUMB_SIZE + 24, _THUMB_SIZE + 40))
         self.grid.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.grid.setUniformItemSizes(True)
+        # The list measures its items before any picture has arrived. Without a
+        # blank of the final size, every item stays as flat as a line of text.
+        blank = QPixmap(_THUMB_SIZE, _THUMB_SIZE)
+        blank.fill(Qt.GlobalColor.transparent)
+        placeholder = QIcon(blank)
         for url in urls:
-            item = QListWidgetItem(_short_name(url))
+            item = QListWidgetItem(placeholder, _short_name(url))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked)
             item.setToolTip(plain_tooltip(url))

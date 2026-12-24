@@ -28,7 +28,7 @@ async function renderStatus() {
   } else {
     status.textContent = "app not running";
     status.className = "status warn";
-    status.title = "Downloads queue and start when you open GrabLine.";
+    status.title = "Links you send wait until you open GrabLine.";
     paired = true;
   }
 }
@@ -49,32 +49,75 @@ const STATUS_COLOR = {
   paused: "var(--text3)",
 };
 
+function showNotice(text) {
+  const notice = document.getElementById("notice");
+  notice.textContent = text;
+  notice.hidden = !text;
+}
+
+// Bring GrabLine to the front, starting it if it is closed. The popup only
+// goes away once that worked, so a failure can be read.
+async function openGrabLine(target = null) {
+  showNotice("");
+  const reply = await grablineSend({ cmd: "focus", target });
+  if (reply?.appRunning || reply?.starting) {
+    window.close();
+    return;
+  }
+  showNotice(
+    reply?.type === "ok"
+      ? "GrabLine could not be started. Open it from the Start menu or your apps."
+      : "GrabLine did not answer. Check that it is installed and paired with this browser.",
+  );
+}
+
+// Send a link and let the button say what really happened.
+async function sendFrom(button, message) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Sending…";
+  showNotice("");
+  const reply = await grablineSend(message);
+  const sent = Boolean(reply) && reply.type !== "error";
+  button.textContent = sent ? "Sent" : "Failed";
+  button.classList.toggle("done", sent);
+  if (!sent) {
+    showNotice(
+      reply?.notPaired
+        ? "GrabLine is not connected to this browser, so the link was not sent."
+        : `The link was not sent: ${reply?.message ?? "GrabLine did not answer"}`,
+    );
+  } else if (reply.appRunning === false) {
+    showNotice("GrabLine is closed. The download starts when you open it.");
+  }
+  setTimeout(() => {
+    button.disabled = false;
+    button.textContent = label;
+    button.classList.remove("done");
+  }, 1600);
+  return sent;
+}
+
 async function renderQuickActions(tab) {
   document.getElementById("open-app").addEventListener("click", () => {
-    void api.runtime.sendMessage({ cmd: "focus" });
-    window.close();
+    void openGrabLine();
   });
   const grabTab = document.getElementById("grab-tab");
   grabTab.addEventListener("click", async () => {
     if (!tab?.url) return;
-    grabTab.disabled = true;
-    grabTab.textContent = "Sent";
-    await grablineSend({ cmd: "grab", url: tab.url, tabId: tab.id });
+    await sendFrom(grabTab, { cmd: "grab", url: tab.url, tabId: tab.id });
   });
 
   const input = document.getElementById("paste-url");
   const send = document.getElementById("paste-send");
   const submit = async () => {
     const url = input.value.trim();
-    if (!/^https?:\/\//i.test(url)) return;
-    send.disabled = true;
-    send.textContent = "Sent";
-    await grablineSend({ cmd: "grab", url });
-    input.value = "";
-    setTimeout(() => {
-      send.disabled = false;
-      send.textContent = "Send";
-    }, 1200);
+    if (send.disabled || !url) return;
+    if (!/^https?:\/\//i.test(url)) {
+      showNotice("Paste a full link that starts with http:// or https://");
+      return;
+    }
+    if (await sendFrom(send, { cmd: "grab", url })) input.value = "";
   };
   send.addEventListener("click", submit);
   input.addEventListener("keydown", (event) => {
@@ -82,8 +125,7 @@ async function renderQuickActions(tab) {
   });
 
   document.getElementById("open-settings").addEventListener("click", () => {
-    void api.runtime.sendMessage({ cmd: "focus", target: "settings" });
-    window.close();
+    void openGrabLine("settings");
   });
 }
 
@@ -109,21 +151,13 @@ async function renderMediaList(tab) {
     size.textContent = humanBytes(item.size);
     const grab = document.createElement("button");
     grab.textContent = "Download";
-    grab.addEventListener("click", async () => {
-      grab.disabled = true;
-      grab.textContent = "Sent";
-      grab.classList.add("done");
-      const reply = await grablineSend({
+    grab.addEventListener("click", () => {
+      void sendFrom(grab, {
         cmd: "grab",
         url: item.url,
         tabId: tab.id,
         title: mediaName(item, tab),
       });
-      if (reply?.type === "error") {
-        grab.textContent = "Failed";
-        grab.classList.remove("done");
-        grab.disabled = false;
-      }
     });
     row.append(kind, name, size, grab);
     list.appendChild(row);
@@ -140,9 +174,13 @@ async function renderRecent() {
   for (const job of jobs) {
     const row = document.createElement("li");
     row.className = "recent-row";
-    row.addEventListener("click", () => {
-      void api.runtime.sendMessage({ cmd: "focus" });
-      window.close();
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.addEventListener("click", () => void openGrabLine());
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      void openGrabLine();
     });
 
     const top = document.createElement("div");

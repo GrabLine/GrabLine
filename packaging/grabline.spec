@@ -31,8 +31,10 @@ def _icon(name: str) -> str | None:
 # collected too or frozen builds silently lose HTTP/2.
 ytdlp_datas, ytdlp_bins, ytdlp_hidden = collect_all("yt_dlp")
 curl_datas, curl_bins, curl_hidden = collect_all("curl_cffi")
+# The YouTube challenge solver: its .js files are package data.
+ejs_datas, ejs_bins, ejs_hidden = collect_all("yt_dlp_ejs")
 
-hidden = ytdlp_hidden + curl_hidden + collect_submodules("app")
+hidden = ytdlp_hidden + curl_hidden + ejs_hidden + collect_submodules("app")
 for h2_pkg in ("h2", "hpack", "hyperframe"):
     hidden += collect_submodules(h2_pkg)
 # libtorrent is imported lazily by the torrent engine; collect its binary
@@ -57,6 +59,7 @@ hidden += boto_hidden
 datas = (
     ytdlp_datas
     + curl_datas
+    + ejs_datas
     + boto_datas
     + [(str(ROOT / "extension"), "extension")]
     # The brand logo, read back from sys._MEIPASS/app/ui/assets (app.ui.icon).
@@ -64,7 +67,7 @@ datas = (
     # Translation catalogs, read back from sys._MEIPASS/app/i18n (app.core.i18n).
     + [(str(ROOT / "app" / "i18n"), "app/i18n")]
 )
-binaries = ytdlp_bins + curl_bins + boto_bins
+binaries = ytdlp_bins + curl_bins + ejs_bins + boto_bins
 
 # Trim Qt modules the app never touches - keeps the bundle from ballooning.
 qt_excludes = [

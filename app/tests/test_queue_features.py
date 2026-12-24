@@ -74,11 +74,12 @@ def test_set_job_speed_persists_and_makes_limiter(manager: DownloadManager, db: 
     assert fresh is not None and fresh.options["speed_limit_kbps"] == 512
     limiter = manager._job_limiter_for(fresh)
     assert limiter is not None and limiter.rate == 512 * 1024
-    # Clearing removes both the persisted value and the live limiter.
+    # Clearing drops the stored value and lifts the cap on the limiter a running
+    # download already holds (it used to keep the old cap until a restart).
     manager.set_job_speed(job.id, 0)
     cleared = db.get_job(job.id)
     assert cleared is not None and "speed_limit_kbps" not in cleared.options
-    assert job.id not in manager._job_limiters
+    assert limiter.rate == 0
 
 
 # --------------------------------------------------------- speed schedule

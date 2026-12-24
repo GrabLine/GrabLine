@@ -164,7 +164,7 @@ def _create_job(
 
 def _create_task(db: Database, job: Job, args: argparse.Namespace) -> DownloadTask:
     settings = Settings(db)
-    proxy = settings.proxy
+    proxy = settings.proxy_for(job.url)
     if job.kind is JobKind.SMART:
         return SmartDownload(db, job, ffmpeg_path=find_ffmpeg(settings), proxy=proxy)
     if job.kind is JobKind.HLS:
@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.url,
                 use_session=bool(args.session),
                 session_browser=args.session or "chrome",
-                proxy=Settings(db).proxy,
+                proxy=Settings(db).proxy_for(args.url),
             )
             if resolution.kind is None:
                 print(f"ERROR {resolution.message}", flush=True)

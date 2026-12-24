@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     downloaded    INTEGER NOT NULL DEFAULT 0,
     priority      INTEGER NOT NULL DEFAULT 0,
     retry_count   INTEGER NOT NULL DEFAULT 0,
+    auto_resume   INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -182,6 +183,7 @@ _JOBS_MIGRATIONS = {
     "priority": "ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0",
     "retry_count": "ALTER TABLE jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0",
     "queue_id": "ALTER TABLE jobs ADD COLUMN queue_id INTEGER",
+    "auto_resume": "ALTER TABLE jobs ADD COLUMN auto_resume INTEGER NOT NULL DEFAULT 0",
 }
 
 _HANDOFFS_MIGRATIONS = {
@@ -473,9 +475,22 @@ class Database:
 
     def set_job_status(self, job_id: int, status: JobStatus, error: str | None = None) -> None:
         with self._lock, self._conn:
+            # Any new status is a fresh decision, so the resume marker below
+            # never outlives the pause it was set for.
             self._conn.execute(
-                "UPDATE jobs SET status = ?, error = ?, updated_at = datetime('now') WHERE id = ?",
+                "UPDATE jobs SET status = ?, error = ?, auto_resume = 0, "
+                "updated_at = datetime('now') WHERE id = ?",
                 (status.value, error, job_id),
+            )
+
+    def set_auto_resume(self, job_id: int, value: bool = True) -> None:
+        """Mark a paused job as one GrabLine paused itself (shutdown, schedule,
+        battery, lost network), so the next launch continues it. A pause the
+        user asked for never carries the marker."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE jobs SET auto_resume = ? WHERE id = ? AND status = ?",
+                (int(value), job_id, JobStatus.PAUSED.value),
             )
 
     def update_job_probe(self, job: Job) -> None:
@@ -524,6 +539,29 @@ class Database:
                 "UPDATE jobs SET options = ?, updated_at = datetime('now') WHERE id = ?",
                 (json.dumps(dict(options)), job_id),
             )
+
+    def patch_job_options(
+        self, job_id: int, changes: Mapping[str, Any], *, remove: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Change only the named options and keep every other one.
+
+        Read, merge and write happen under one lock. Writing back a whole
+        options dict that was read when the download started used to undo any
+        tag, note or limit the user changed while it was running.
+        """
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT options FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                return {}
+            options: dict[str, Any] = json.loads(row["options"] or "{}")
+            options.update(changes)
+            for key in remove:
+                options.pop(key, None)
+            self._conn.execute(
+                "UPDATE jobs SET options = ?, updated_at = datetime('now') WHERE id = ?",
+                (json.dumps(options), job_id),
+            )
+        return options
 
     def update_job_filename(self, job_id: int, filename: str) -> None:
         with self._lock, self._conn:
@@ -713,14 +751,22 @@ class Database:
             self._conn.execute("DELETE FROM settings")
 
     def vacuum(self) -> None:
-        """Compact the database file (VACUUM cannot run inside a transaction)."""
-        with self._lock:
-            self._conn.execute("VACUUM")
+        """Compact the database file. On its own connection, so the app can go
+        on reading meanwhile; safe to call from any thread."""
+        with contextlib.closing(self._maintenance_connection()) as conn:
+            conn.execute("VACUUM")
+            # The compacted copy sits in the write-ahead log until it is
+            # folded back; only then does the file on disk shrink.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def _maintenance_connection(self) -> sqlite3.Connection:
+        return sqlite3.connect(str(self._path), timeout=30, isolation_level=None)
 
     def integrity_check(self) -> str:
-        """SQLite's own integrity verdict - "ok" when the file is healthy."""
-        with self._lock:
-            row = self._conn.execute("PRAGMA integrity_check").fetchone()
+        """SQLite's own integrity verdict - "ok" when the file is healthy.
+        On its own connection, so it can run in the background."""
+        with contextlib.closing(self._maintenance_connection()) as conn:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
         return str(row[0]) if row else "unknown"
 
     def update_job_downloaded(self, job_id: int, downloaded: int) -> None:
@@ -742,6 +788,21 @@ class Database:
             cur = self._conn.execute(
                 "UPDATE jobs SET status = ?, updated_at = datetime('now') WHERE status = ?",
                 (JobStatus.PAUSED.value, JobStatus.DOWNLOADING.value),
+            )
+        return cur.rowcount
+
+    def requeue_unfinished(self) -> int:
+        """Queue what was running when the app last ended, however it ended.
+
+        That is every job a dead process left 'downloading' plus every pause
+        GrabLine made itself (``set_auto_resume``). Downloads the user paused
+        stay paused. Run once at startup, before the scheduler exists.
+        """
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE jobs SET status = ?, auto_resume = 0, updated_at = datetime('now') "
+                "WHERE status = ? OR (status = ? AND auto_resume = 1)",
+                (JobStatus.QUEUED.value, JobStatus.DOWNLOADING.value, JobStatus.PAUSED.value),
             )
         return cur.rowcount
 
@@ -780,12 +841,15 @@ class Database:
             raise RuntimeError("INSERT did not produce a row id")
         return handoff_id
 
-    def claim_handoffs(self) -> list[Handoff]:
-        """Atomically take every unclaimed handoff (exactly-once processing)."""
+    def claim_handoffs(self, sources: Sequence[str] | None = None) -> list[Handoff]:
+        """Atomically take every unclaimed handoff (exactly-once processing),
+        or only those from ``sources``."""
         with self._lock, self._conn:
             rows = self._conn.execute(
                 "SELECT * FROM handoffs WHERE claimed = 0 ORDER BY id"
             ).fetchall()
+            if sources is not None:
+                rows = [row for row in rows if row["source"] in sources]
             if rows:
                 # Delete rather than mark-claimed. A handoff's `headers` hold the
                 # browser's Cookie / Authorization for the page it came from:

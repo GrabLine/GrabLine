@@ -11,12 +11,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QComboBox,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QStackedWidget,
     QVBoxLayout,
@@ -56,7 +64,6 @@ class SettingsView(QWidget):
         # ---- left nav -------------------------------------------------------
         nav = QFrame()
         nav.setObjectName("SettingsNav")
-        nav.setFixedWidth(196)
         nlay = QVBoxLayout(nav)
         nlay.setContentsMargins(10, 12, 10, 12)
         nlay.setSpacing(8)
@@ -72,6 +79,7 @@ class SettingsView(QWidget):
         self._list = QListWidget()
         self._list.setObjectName("SettingsList")
         self._list.currentRowChanged.connect(self._on_nav)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         nlay.addWidget(self._list, 1)
         row.addWidget(nav)
 
@@ -104,6 +112,7 @@ class SettingsView(QWidget):
                 ),
             )
         self._pending_pages: dict[int, QWidget] = {}
+        self._pages: list[QWidget] = []
         for title, page in pages:
             if page is None:
                 continue
@@ -111,9 +120,13 @@ class SettingsView(QWidget):
             # and measures its entire widget tree even while hidden.
             index = self._stack.addWidget(QWidget())
             self._pending_pages[index] = page
+            self._pages.append(page)
             self._titles.append(title)
             self._list.addItem(QListWidgetItem(title))
         clay.addWidget(self._stack, 1)
+        # As wide as the longest section name, which depends on the language.
+        self._list.ensurePolished()
+        nav.setFixedWidth(min(270, max(196, self._list.sizeHintForColumn(0) + 32)))
 
         footer = QFrame()
         footer.setObjectName("SettingsFooter")
@@ -122,6 +135,13 @@ class SettingsView(QWidget):
         flay.addStretch(1)
         self._saved = components.role_label("", "ok", size=design.FONT["small"])
         flay.addWidget(self._saved)
+        self._unsaved = components.role_label(
+            t("You have unsaved changes"), "muted", size=design.FONT["small"]
+        )
+        flay.addWidget(self._unsaved)
+        self._discard_button = QPushButton(t("Discard"))
+        self._discard_button.clicked.connect(self._discard)
+        flay.addWidget(self._discard_button)
         save = components.accent_button(t("Save changes"))
         save.clicked.connect(self._save)
         flay.addWidget(save)
@@ -129,6 +149,35 @@ class SettingsView(QWidget):
 
         row.addWidget(content, 1)
         self._list.setCurrentRow(0)
+
+        # A reload touches a hundred fields; look once, after the last of them.
+        self._edit_check = QTimer(self)
+        self._edit_check.setSingleShot(True)
+        self._edit_check.setInterval(0)
+        self._edit_check.timeout.connect(self._show_unsaved)
+        self._dialog.edited.connect(self._edit_check.start)
+        self._show_unsaved()
+
+    def has_unsaved_changes(self) -> bool:
+        return self._dialog.has_changes()
+
+    def _show_unsaved(self) -> None:
+        unsaved = self.has_unsaved_changes()
+        self._unsaved.setVisible(unsaved)
+        self._discard_button.setVisible(unsaved)
+        if unsaved:
+            self._saved.setText("")
+
+    def _discard(self) -> None:
+        self._dialog.reload()
+        self._show_unsaved()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        # Settings also change elsewhere (theme button, tray, queue page).
+        # Unsaved edits are kept: leaving the page is not a decision.
+        if not event.spontaneous() and not self.has_unsaved_changes():
+            self._dialog.reload()
+        super().showEvent(event)
 
     def _ensure_section(self, index: int) -> None:
         page = self._pending_pages.pop(index, None)
@@ -162,12 +211,52 @@ class SettingsView(QWidget):
             self._saved.setText("")
 
     def _filter(self, text: str) -> None:
-        needle = text.strip().lower()
+        """Keep the sections whose name or contents match, and show the first."""
+        words = text.casefold().split()
+        first: int | None = None
         for i in range(self._list.count()):
-            item = self._list.item(i)
-            item.setHidden(bool(needle) and needle not in item.text().lower())
+            hit = not words or self._matches(self._titles[i], words)
+            hit = hit or any(self._matches(words_of, words) for _w, words_of in self._texts(i))
+            self._list.item(i).setHidden(not hit)
+            if hit and first is None:
+                first = i
+        if not words or first is None:
+            return
+        if self._list.item(self._list.currentRow()).isHidden():
+            self._list.setCurrentRow(first)
+        QTimer.singleShot(0, self, lambda: self._scroll_to(words))
+
+    @staticmethod
+    def _matches(text: str, words: list[str]) -> bool:
+        folded = text.casefold()
+        return all(word in folded for word in words)
+
+    def _texts(self, index: int) -> list[tuple[QWidget, str]]:
+        """Everything a section says, with the widget that says it."""
+        found: list[tuple[QWidget, str]] = []
+        for widget in self._pages[index].findChildren(QWidget):
+            if isinstance(widget, QLabel | QAbstractButton):
+                found.append((widget, widget.text().replace("&", "")))
+            elif isinstance(widget, QGroupBox):
+                found.append((widget, widget.title()))
+            elif isinstance(widget, QLineEdit | QPlainTextEdit):
+                found.append((widget, widget.placeholderText()))
+            elif isinstance(widget, QComboBox):
+                found.extend((widget, widget.itemText(n)) for n in range(widget.count()))
+        return found
+
+    def _scroll_to(self, words: list[str]) -> None:
+        index = self._list.currentRow()
+        area = self._stack.widget(index)
+        if not isinstance(area, QScrollArea) or self._matches(self._titles[index], words):
+            return
+        for widget, text in self._texts(index):
+            if self._matches(text, words):
+                area.ensureWidgetVisible(widget, 0, 60)
+                return
 
     def _save(self) -> None:
         if self._dialog.apply():
+            self._show_unsaved()
             self._saved.setText(t("Saved"))
             self._on_applied()

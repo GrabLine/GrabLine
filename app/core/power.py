@@ -20,12 +20,21 @@ log = logging.getLogger(__name__)
 _SLEEP = {
     "linux": ["systemctl", "suspend"],
     "darwin": ["pmset", "sleepnow"],
-    "win32": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+    # Not "rundll32 powrprof.dll,SetSuspendState 0,1,0": rundll32 does not pass
+    # those numbers on, and with hibernation enabled the computer hibernates.
+    "win32": [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "[void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)",
+    ],
 }
 _SHUTDOWN = {
     "linux": ["systemctl", "poweroff"],
     "darwin": ["osascript", "-e", 'tell app "System Events" to shut down'],
-    "win32": ["shutdown", "/s", "/t", "60"],
+    "win32": ["shutdown", "/s", "/t", "0"],  # GrabLine counts down itself
 }
 #: macOS has no user-triggerable hibernate command; pmset sleepnow honors the
 #: machine's hibernatemode, which is the closest honest equivalent.
@@ -46,7 +55,8 @@ _LOCK = {
 
 def _run(command: list[str]) -> bool:
     try:
-        subprocess.Popen(command, env=proc.clean_env())  # arg list only, no shell (S1)
+        # arg list only, no shell (S1)
+        subprocess.Popen(command, env=proc.clean_env(), creationflags=proc.NO_WINDOW)
         return True
     except OSError as exc:
         log.warning("power command failed (%s): %s", command[0], exc)

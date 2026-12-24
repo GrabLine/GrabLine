@@ -17,7 +17,10 @@ dependencies = [
     "PySide6>=6.6,<6.12",
     # curl-cffi: yt-dlp's TLS-impersonation backend: Dailymotion (and a
     # growing list of sites) refuse plain-python TLS fingerprints outright.
-    "yt-dlp[curl-cffi]>=2026.8.19",
+    # default: brings yt-dlp-ejs, the matching YouTube challenge solver. The
+    # copy yt-dlp fetches by itself lags behind and breaks when YouTube
+    # changes its player (2026.10.26 found no formats at all by December).
+    "yt-dlp[curl-cffi,default]>=2026.12.12",
     # The torrent engine (the library behind qBittorrent): DHT, PEX,
     # UPnP/NAT-PMP, web seeds, magnet links.
     "libtorrent>=2.0.10",
@@ -51,7 +54,7 @@ grabline = "app.__main__:main"
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.ui" = ["assets/*.png", "assets/check.svg", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
+"app.ui" = ["assets/*.png", "assets/*.svg", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
 "app" = ["i18n/*.json"]
 
 [tool.ruff]
@@ -88,7 +91,7 @@ check_untyped_defs = true
 warn_unreachable = false
 
 [[tool.mypy.overrides]]
-module = ["yt_dlp", "yt_dlp.*", "libtorrent", "paramiko", "paramiko.*", "boto3", "keyring", "pyftpdlib.*", "psutil", "httpx_socks", "segno"]
+module = ["yt_dlp", "yt_dlp.*", "libtorrent", "paramiko", "paramiko.*", "boto3", "botocore.*", "keyring", "pyftpdlib.*", "psutil", "httpx_socks", "segno"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

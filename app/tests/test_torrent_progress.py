@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -35,6 +36,7 @@ class _Status:
     total_done: int
     total_wanted: int
     is_finished: bool
+    download_payload_rate: int = 0
     has_metadata: bool = True
     errc: _Errc = field(default_factory=_Errc)
 
@@ -51,6 +53,9 @@ class _Info:
 
     def total_size(self) -> int:
         return TOTAL
+
+    def layout(self) -> Any:
+        return SimpleNamespace(num_files=lambda: 0)
 
 
 class _Handle:
@@ -71,6 +76,11 @@ class _Handle:
         return _Info()
 
     def pause(self) -> None:
+        pass
+
+    resume = pause
+
+    def unset_flags(self, _flags: Any) -> None:
         pass
 
 

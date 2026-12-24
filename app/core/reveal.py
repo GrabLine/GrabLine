@@ -195,14 +195,15 @@ def open_folder(path: str | Path) -> bool:
         except OSError:
             return False
         return True
-    command = unix_command(directory, sys.platform, reveal=reveal)
-    if command is None:
-        return False
-    try:
-        # env=clean_env(): launch the file manager with the system's own
-        # libraries, not the frozen app's bundled ones. Without this the AppImage
-        # broke xdg-open and "Open folder" opened a browser/terminal instead.
-        subprocess.Popen(command, env=proc.clean_env())  # arg list only, no shell (S1)
-    except OSError:
-        return False
-    return True
+    else:
+        command = unix_command(directory, sys.platform, reveal=reveal)
+        if command is None:
+            return False
+        try:
+            # env=clean_env(): launch the file manager with the system's own
+            # libraries, not the frozen app's bundled ones. Without this the AppImage
+            # broke xdg-open and "Open folder" opened a browser/terminal instead.
+            subprocess.Popen(command, env=proc.clean_env())  # arg list only, no shell (S1)
+        except OSError:
+            return False
+        return True

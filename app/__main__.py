@@ -7,6 +7,9 @@ import logging
 import sys
 import threading
 import traceback
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 from types import TracebackType
 from typing import TextIO
 
@@ -103,8 +106,6 @@ def _open_arg(args: list[str]) -> tuple[str, str] | None:
         if arg.lower().startswith("magnet:"):
             return "torrent", arg
         if arg.lower().endswith(".torrent"):
-            from pathlib import Path
-
             path = Path(arg)
             return "torrent", str(path.resolve()) if path.exists() else arg
         if is_cloud_scheme(arg):
@@ -161,6 +162,14 @@ def _install_crash_hooks(crash_log: TextIO | None) -> None:
     threading.excepthook = _thread_excepthook
 
 
+def _claim_instance() -> bool:
+    try:
+        return instance.write_pid()
+    except OSError:
+        # The data folder cannot be written; main() explains that properly.
+        return True
+
+
 def _set_windows_app_id() -> None:
     """Give Windows an explicit application id.
 
@@ -201,7 +210,12 @@ def main() -> int:
     )
     minimized = "--minimized" in sys.argv
     open_with = _open_arg(sys.argv[1:])
-    if instance.app_is_running():
+    restarted = "--restarted" in sys.argv
+    if restarted or instance.closing_file().exists():
+        # The previous copy is on its way out ("Restart now", or a quick quit
+        # and relaunch): let it save its downloads before opening them here.
+        instance.wait_until_closed()
+    if not _claim_instance():
         # GrabLine is already open. A second launch must never start a second
         # app: hand any 'open with' source to the running instance (it polls the
         # handoffs table) and ask it to come to the front, then bow out.
@@ -213,7 +227,7 @@ def main() -> int:
         handoff_db.close()
         return 0
     _set_windows_app_id()  # before any window exists, or the taskbar ignores it
-    app = QApplication([arg for arg in sys.argv if arg != "--minimized"])
+    app = QApplication([arg for arg in sys.argv if arg not in ("--minimized", "--restarted")])
     app.setStyle(_TextOnlyButtons())  # no check/cross icons on dialog buttons
     _no_dialog_icons = _NoDialogIcons(app)  # parented to the app so it stays alive
     app.installEventFilter(_no_dialog_icons)  # strip any icons the theme paints back
@@ -256,12 +270,19 @@ def main() -> int:
         log.warning("could not write the application-menu entry", exc_info=True)
 
     db = Database(data_dir / "grabline.db")
-    interrupted = db.mark_interrupted()
+    interrupted = db.requeue_unfinished()
     if interrupted:
-        log.info("recovered %d unfinished download(s) from last session", interrupted)
+        log.info("continuing %d unfinished download(s) from last session", interrupted)
 
     settings = Settings(db)
-    settings.download_dir.mkdir(parents=True, exist_ok=True)
+    folder_problem = ""
+    try:
+        settings.download_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # An unplugged drive, usually. The app is still useful, and Settings is
+        # where another folder can be chosen.
+        log.warning("the download folder is not available: %s", exc)
+        folder_problem = str(settings.download_dir)
     _register_native_host_once(settings)
     theme.remember_default(app)
     _configure_logging(settings)
@@ -294,6 +315,15 @@ def main() -> int:
             t("FFmpeg not found - install it in Settings to enable MP3, merging, and streams")
         )
 
+    if folder_problem:
+        window.show_notice(
+            t(
+                "The download folder is not available: {folder}\n"
+                "Connect the drive, or choose another folder in Settings.",
+                folder=folder_problem,
+            )
+        )
+
     tray: GrabLineTray | None = None
     if QSystemTrayIcon.isSystemTrayAvailable():
         tray = GrabLineTray(window)
@@ -304,12 +334,18 @@ def main() -> int:
 
     watcher = ClipboardWatcher(app, settings)
     window.clipboard_suppressor = watcher.suppress
-    pending_clipboard_url: list[str] = []
+    # What clicking the notification now on screen does. Every new one replaces
+    # it, so a click can never act on an older notification.
+    on_toast_click: list[Callable[[], None]] = [window.bring_to_front]
 
     def on_url_copied(url: str) -> None:
         if tray is not None:
-            pending_clipboard_url.clear()
-            pending_clipboard_url.append(url)
+
+            def offer() -> None:
+                window.bring_to_front()
+                window.begin_add_url(url)
+
+            on_toast_click[0] = offer
             tray.showMessage(
                 t("Download with GrabLine?"),
                 t("{url}\nClick to choose quality and download.", url=url),
@@ -320,27 +356,42 @@ def main() -> int:
             window.begin_add_url(url)
 
     def on_message_clicked() -> None:
-        if pending_clipboard_url:
-            window.show()
-            window.raise_()
-            window.begin_add_url(pending_clipboard_url.pop())
+        action, on_toast_click[0] = on_toast_click[0], window.bring_to_front
+        action()
 
     watcher.url_copied.connect(on_url_copied)
     if tray is not None:
         tray.messageClicked.connect(on_message_clicked)
 
-    def toast(title: str, body: str, icon: QSystemTrayIcon.MessageIcon) -> None:
+    def toast(
+        title: str,
+        body: str,
+        icon: QSystemTrayIcon.MessageIcon,
+        on_click: Callable[[], None] = window.bring_to_front,
+    ) -> None:
         # One gate for every notification: tray present + outside quiet hours.
         if tray is not None and not settings.in_quiet_hours():
+            on_toast_click[0] = on_click
             tray.showMessage(title, body, icon, settings.toast_seconds * 1000)
 
     def on_job_completed(name: str, file_path: str) -> None:
         if settings.notify_on_complete:
-            toast(t("Download complete"), name, QSystemTrayIcon.MessageIcon.Information)
+            toast(
+                t("Download complete"),
+                name,
+                QSystemTrayIcon.MessageIcon.Information,
+                partial(window.reveal_file, Path(file_path)),
+            )
         if settings.sound_on_complete and not settings.in_quiet_hours():
             alerts.play_complete_sound(settings.sound_file)
-        if settings.script_on_complete:
-            scripts.run_script(settings.script_on_complete, file_path)
+        if settings.script_on_complete and not scripts.run_script(
+            settings.script_on_complete, file_path
+        ):
+            toast(
+                t("The command after a download did not start"),
+                settings.script_on_complete,
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
 
     def on_job_failed(name: str, error: str) -> None:
         if settings.notify_on_failed:
@@ -348,27 +399,32 @@ def main() -> int:
                 t("Download failed: {name}", name=name), error, QSystemTrayIcon.MessageIcon.Warning
             )
 
-    def on_queue_drained() -> None:
+    def on_queue_drained(failed: int) -> None:
         if settings.notify_queue_done:
             toast(
                 t("Queue finished"),
-                t("Every download has completed."),
-                QSystemTrayIcon.MessageIcon.Information,
+                t("Finished, but {n} did not download.", n=failed)
+                if failed
+                else t("Every download has completed."),
+                QSystemTrayIcon.MessageIcon.Warning
+                if failed
+                else QSystemTrayIcon.MessageIcon.Information,
             )
         action = settings.after_queue_action
         if action == "nothing":
             return
         log.info("all downloads finished; after-queue action: %s", action)
-        if action == "quit":
-            app.quit()
-        elif action == "sleep":
-            power.sleep()
-        elif action == "shutdown":
-            power.shutdown()
-        elif action == "hibernate":
-            power.hibernate()
-        elif action == "lock":
-            power.lock()
+        actions: dict[str, Callable[[], object]] = {
+            "quit": app.quit,
+            "sleep": power.sleep,
+            "shutdown": power.shutdown,
+            "hibernate": power.hibernate,
+            "lock": power.lock,
+        }
+        if action in ("quit", "lock"):
+            actions[action]()
+        elif action in actions:
+            window.start_power_countdown(action, actions[action])
 
     window.job_completed.connect(on_job_completed)
     window.job_failed.connect(on_job_failed)
@@ -427,10 +483,11 @@ def main() -> int:
         kind, source = open_with
         opener = window.add_torrent_source if kind == "torrent" else window.add_cloud_source
         QTimer.singleShot(400, lambda: opener(source))
-    instance.write_pid()  # lets the Native Messaging host report "app running"
 
     def shutdown() -> None:
-        instance.clear_pid()
+        # The claim is only dropped at the very end: a copy started now must not
+        # open downloads this one is still writing.
+        instance.mark_closing()
         # Ordered teardown: stop UI polling first (so no timer touches the db
         # after it closes), then drain retained worker threads (destroying a
         # running QThread aborts the process), then stop the engine and close
@@ -441,6 +498,7 @@ def main() -> int:
         threads.shutdown()
         manager.shutdown()
         db.close()
+        instance.clear_pid()
 
     app.aboutToQuit.connect(shutdown)
     return app.exec()

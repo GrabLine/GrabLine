@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -38,13 +39,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core import archive
+from app.core import archive, friendly
 from app.core.i18n import N_, t
 from app.core.manager import DownloadManager, JobView
 from app.core.mediainfo import MediaSummary, read_media_info
 from app.core.models import Job, JobKind, JobStatus
 from app.ui import components, design, motion, theme, threads
-from app.ui.format import duration_text, human_bytes
+from app.ui.format import duration_text, human_bytes, plain_tooltip
 from app.ui.icons import svg_icon, type_icon_name
 from app.ui.work_threads import FileOpThread
 
@@ -95,7 +96,7 @@ _CAPTIONS = (
     N_("Server"),
     N_("Final server"),
     N_("Protocol"),
-    N_("Resume"),
+    N_("Resumable"),
     N_("Connections"),
     N_("Segments"),
     N_("Priority"),
@@ -160,7 +161,7 @@ def _elapsed(created: str | None, finished: str | None) -> str:
     except ValueError:
         return ""
     seconds = (end - start).total_seconds()
-    return duration_text(seconds) if seconds >= 1 else "under a second"
+    return duration_text(seconds) if seconds >= 1 else t("under a second")
 
 
 def _swarm(connected: int, swarm: int) -> str:
@@ -228,6 +229,7 @@ class DetailDrawer(QFrame):
         on_remove: Callable[[JobView], None],
         on_extract: Callable[[JobView], None],
         on_security: Callable[[JobView], None],
+        on_resume: Callable[[JobView], None],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -239,6 +241,7 @@ class DetailDrawer(QFrame):
         #: (path, status) the action buttons were last decided from, and the
         #: filesystem answer for it - see _update_actions.
         self._actions_key: tuple[str, JobStatus] | None = None
+        self._facts: tuple[object, ...] | None = None
         self._file_present = False
         #: This download's speed trail, as running totals rather than a list of
         #: samples: the drawer ticks several times a second for as long as the
@@ -257,6 +260,7 @@ class DetailDrawer(QFrame):
             "remove": on_remove,
             "extract": on_extract,
             "security": on_security,
+            "resume": on_resume,
         }
         self.setObjectName("Drawer")
         self.setFixedWidth(324)
@@ -287,7 +291,7 @@ class DetailDrawer(QFrame):
             components.role_label(t("DETAILS"), "caption", size=design.FONT["caption"])
         )
         title_row.addStretch(1)
-        close = components.IconButton("cancel", "")
+        close = components.IconButton("cancel", "", tooltip=t("Close the details"))
         close.clicked.connect(self.hide)
         title_row.addWidget(close)
         outer.addLayout(title_row)
@@ -320,6 +324,7 @@ class DetailDrawer(QFrame):
 
         self._size = components.role_label("", "muted", size=design.FONT["small"])
         outer.addWidget(self._size)
+        self._header = header
         return header
 
     def _build_tabstrip(self) -> QWidget:
@@ -368,6 +373,7 @@ class DetailDrawer(QFrame):
 
     def _build_pages(self) -> QWidget:
         self._pages = QStackedWidget()
+        self._pages.setMinimumHeight(40)  # it scrolls; see _fit_header
 
         # -- Overview --------------------------------------------------------
         over, olay = self._scroll_page()
@@ -425,7 +431,7 @@ class DetailDrawer(QFrame):
                 "Server",
                 "Final server",
                 "Protocol",
-                "Resume",
+                "Resumable",
                 "Connections",
                 "Segments",
                 "Priority",
@@ -514,13 +520,18 @@ class DetailDrawer(QFrame):
             ("open", "open", t("Open"), t("Open the file"), False),
             ("folder", "folder", t("Folder"), t("Open the containing folder"), False),
             ("rename", "rename", t("Rename"), t("Rename the file"), False),
-            ("remove", "trash", t("Remove"), t("Remove from the list (file stays on disk)"), True),
+            ("remove", "trash", t("Remove"), t("Remove from the list"), True),
         )
         self._act_btns: dict[str, components.IconButton] = {}
+        # The next step for a download that stopped, right where its error is.
+        self._resume_btn = components.accent_button(t("Resume"))
+        self._resume_btn.clicked.connect(lambda: self._fire("resume"))
+        self._resume_btn.hide()
+        grid.addWidget(self._resume_btn, 0, 0, 1, 2)
         for index, (key, icon, label, tip, danger) in enumerate(specs):
             btn = components.IconButton(icon, label, danger=danger, tooltip=tip)
             btn.clicked.connect(lambda _c=False, k=key: self._fire(k))
-            grid.addWidget(btn, index // 2, index % 2)
+            grid.addWidget(btn, 1 + index // 2, index % 2)
             self._act_btns[key] = btn
         return footer
 
@@ -553,6 +564,19 @@ class DetailDrawer(QFrame):
         self._update(view, speed_bps, new)
         self.show()
 
+    def _fit_header(self) -> None:
+        """In a short window the pages scroll; the name, which can wrap, and
+        the status are never squeezed."""
+        layout = self._header.layout()
+        if layout is not None:
+            layout.invalidate()
+            self._header.setMinimumHeight(layout.totalHeightForWidth(self.width()))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit_header()
+
     def retint(self) -> None:
         for btn in self._act_btns.values():
             btn.retint()
@@ -562,7 +586,20 @@ class DetailDrawer(QFrame):
 
     def _update(self, view: JobView, speed_bps: float, new: bool) -> None:
         palette = theme.current()
-        if new:
+        # What the panel's fixed part is made of: a rename, a move, a new limit
+        # or finishing changes it while the same download stays selected.
+        facts = (
+            view.id,
+            view.status,
+            view.filename,
+            view.display_name,
+            view.dest_dir,
+            view.tags,
+            view.speed_limit_kbps,
+            view.total_size,
+        )
+        if new or facts != self._facts:
+            self._facts = facts
             self._probe_gen += 1
             self._job = self.manager.db.get_job(view.id)
             self._times = self.manager.db.job_timestamps(view.id)
@@ -605,9 +642,17 @@ class DetailDrawer(QFrame):
             self._source_grid.set("Final server", final_host)
         self._source_grid.set("Protocol", (urlsplit(view.url).scheme or "").upper())
         if view.kind in (JobKind.DIRECT, JobKind.SMART, JobKind.HLS) and self._job is not None:
-            self._source_grid.set("Resume", "Yes" if self._job.resumable else "No")
-        if view.kind is not JobKind.TORRENT:
-            self._source_grid.set("Connections", str(self.manager.connections))
+            self._source_grid.set("Resumable", t("Yes") if self._job.resumable else t("No"))
+        if view.kind is JobKind.DIRECT:
+            options = self._job.options if self._job is not None else {}
+            # This download's own number: pinned by the user, else what the
+            # server turned out to accept, else the setting.
+            count = (
+                options.get("connections")
+                or options.get("learned_connections")
+                or self.manager.connections
+            )
+            self._source_grid.set("Connections", str(count))
         self._source_grid.set("Segments", self._segment_count(view))
         self._source_grid.set("Priority", self._priority_label())
         if view.speed_limit_kbps:
@@ -626,7 +671,13 @@ class DetailDrawer(QFrame):
             fraction = min(1.0, downloaded / view.total_size)
             self._progress.set_value(fraction)
             self._percent.setText(f"{int(fraction * 100)}%")
-            self._size.setText(f"{human_bytes(downloaded)} of {human_bytes(view.total_size)}")
+            self._size.setText(
+                t(
+                    "{done} of {total}",
+                    done=human_bytes(downloaded),
+                    total=human_bytes(view.total_size),
+                )
+            )
         elif view.status is JobStatus.DOWNLOADING:
             self._progress.set_indeterminate(True)
             self._percent.setText("")
@@ -641,6 +692,8 @@ class DetailDrawer(QFrame):
             self._progress.set_value(1.0 if view.status is JobStatus.COMPLETED else 0.0)
             self._percent.setText("")
             self._size.setText("")
+        self._size.setVisible(bool(self._size.text()))
+        self._fit_header()
 
     def _update_overview(self, view: JobView, speed_bps: float, new: bool) -> None:
         downloading = view.status is JobStatus.DOWNLOADING
@@ -681,7 +734,9 @@ class DetailDrawer(QFrame):
                 self._overview.set("Peak", motion.fmt_speed(peak))
             self._overview.set("Retries", str(view.retry_count) if view.retry_count else "")
 
-        self._ov_error.setText(view.error or "")
+        self._ov_error.setText(friendly.describe(view.error))
+        # The exact words, for a bug report or a search.
+        self._ov_error.setToolTip(plain_tooltip(view.error or ""))
         err_box = self._ov_error.parentWidget()
         if err_box is not None:
             err_box.setVisible(bool(view.error))
@@ -703,6 +758,15 @@ class DetailDrawer(QFrame):
             self._file_present = path.exists()
         self._act_btns["open"].setEnabled(view.status is JobStatus.COMPLETED and self._file_present)
         self._act_btns["rename"].setEnabled(self._file_present)
+        self._act_btns["remove"].setToolTip(
+            t("Remove from the list (file stays on disk)")
+            if view.status is JobStatus.COMPLETED
+            else t("Remove from the list and delete the unfinished file")
+        )
+        stopped = view.status in (JobStatus.PAUSED, JobStatus.FAILED, JobStatus.CANCELLED)
+        self._resume_btn.setVisible(stopped)
+        if stopped:
+            self._resume_btn.setText(t("Resume") if view.status is JobStatus.PAUSED else t("Retry"))
 
     # ------------------------------------------------- third tab: media/peers
 
@@ -843,8 +907,8 @@ class DetailDrawer(QFrame):
 
     def _priority_label(self) -> str:
         if self._job is None or self._job.priority == 0:
-            return "Normal"
-        return "High" if self._job.priority > 0 else "Low"
+            return t("Normal")
+        return t("High") if self._job.priority > 0 else t("Low")
 
     def _rebuild_tags(self, view: JobView) -> None:
         while self._tags_layout.count():

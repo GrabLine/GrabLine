@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import atexit
 import logging
+import threading
 import time
 import weakref
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal, Slot
 
 from app.remote import folders, phonejobs, schema
 from app.remote.devices import DeviceStore
@@ -46,6 +49,8 @@ POLL_MS = 500
 ANALYZE_TIMEOUT_MS = 30_000
 #: PROTOCOL.md section 20: a command the phone has not answered in 15 s.
 COMMAND_TIMEOUT_MS = 15_000
+#: Phone lists that may wait for a slow drive; more are told to ask again.
+_MAX_WAITING_LISTS = 32
 
 KEY_ON = "remote_listener_on"
 KEY_PORT = "remote_port"
@@ -56,12 +61,16 @@ KEY_LOOPBACK = "remote_loopback_test"
 class _PendingCommand:
     device_id: str
     timer: QTimer
+    #: Stops the command if the listener has not sent it yet.
+    withdraw: Callable[[], None] = lambda: None
 
 
 class RemoteService(QObject):
     """Created by the main window; ``shutdown()`` at app exit."""
 
     #: Re-emitted on the GUI thread for the Settings "Phone" page.
+    #: Work handed back to the GUI thread by a background one.
+    _inTurn = Signal(object)
     pairingStarted = Signal(str, str, int)
     pairingPending = Signal(str, str)
     pairingLockedWarning = Signal()
@@ -100,6 +109,10 @@ class RemoteService(QObject):
         self._identity_dir = identity_dir
         self._listener: RemoteListener | None = None
         self._shut = False
+        self._background_lock = threading.Lock()
+        self._background_work: deque[Callable[[], None]] = deque()
+        self._background_busy = False
+        self._inTurn.connect(self._run_in_turn, Qt.ConnectionType.QueuedConnection)
         self.handlers = RemoteHandlers(
             manager,
             settings,
@@ -107,6 +120,8 @@ class RemoteService(QObject):
             identity=self._identity,
             live=lambda job_id: self.tracker.live(job_id),
             analyze=self._analyze,
+            background=self._in_background,
+            foreground=self._inTurn.emit,
         )
         self.handlers.on_phone_jobs = self.phoneJobsChanged.emit
         self.handlers.on_phone_result = self._on_phone_result
@@ -152,6 +167,11 @@ class RemoteService(QObject):
             listener.presenceChanged.connect(self.deviceOnlineChanged)
             listener.stateChanged.connect(self.stateChanged)
             listener.errorOccurred.connect(self.errorOccurred)
+            # Queued always: the caller of send_phone_command must have the
+            # command id before its outcome arrives.
+            listener.phoneCommandOutcome.connect(
+                self._on_command_outcome, Qt.ConnectionType.QueuedConnection
+            )
             self._listener = listener
         return self._listener
 
@@ -201,6 +221,39 @@ class RemoteService(QObject):
             self._listener.set_test_mode(on)
 
     # ------------------------------------------------------------ lifecycle
+
+    def _in_background(self, work: Callable[[], None]) -> bool:
+        """One at a time, off the GUI thread. ``respond`` and ``fail`` hand
+        over to the listener thread, so they may be called from here. False
+        when too many already wait, say behind a drive that does not answer."""
+        with self._background_lock:
+            if len(self._background_work) >= _MAX_WAITING_LISTS:
+                return False
+            self._background_work.append(work)
+            if not self._background_busy:
+                self._background_busy = True
+                threading.Thread(
+                    target=self._work_through, name="grabline-phone-list", daemon=True
+                ).start()
+        return True
+
+    def _work_through(self) -> None:
+        while True:
+            with self._background_lock:
+                if self._shut or not self._background_work:
+                    self._background_work.clear()
+                    self._background_busy = False
+                    return
+                work = self._background_work.popleft()
+            try:
+                work()
+            except Exception:
+                log.exception("a phone list request failed")
+
+    @Slot(object)
+    def _run_in_turn(self, work: Callable[[], None]) -> None:
+        if not self._shut:
+            work()
 
     def start(self) -> None:
         if self.enabled_setting() and self.store.count() > 0:
@@ -310,14 +363,20 @@ class RemoteService(QObject):
             return command_id
         # Tracked before it is sent, so the timeout covers exactly what was sent.
         self._track_command(command_id, device_id)
-        outcome = self._listener.send_phone_command(device_id, command_id, action, job_id)
-        if outcome != "sent":
-            self._untrack_command(command_id)
-            self._finish_soon(
-                command_id,
-                phonejobs.RESULT_BUSY if outcome == "busy" else phonejobs.RESULT_OFFLINE,
-            )
+        self._commands[command_id].withdraw = self._listener.send_phone_command(
+            device_id, command_id, action, job_id
+        )
         return command_id
+
+    @Slot(int, str)
+    def _on_command_outcome(self, command_id: int, outcome: str) -> None:
+        if outcome == "sent" or self._untrack_command(command_id) is None:
+            return  # the phone answers next, or the command ended meanwhile
+        self.commandFinished.emit(
+            command_id,
+            phonejobs.RESULT_BUSY if outcome == "busy" else phonejobs.RESULT_OFFLINE,
+            "",
+        )
 
     def _track_command(self, command_id: int, device_id: str) -> None:
         timer = QTimer(self)
@@ -330,6 +389,8 @@ class RemoteService(QObject):
     def _untrack_command(self, command_id: int) -> _PendingCommand | None:
         pending = self._commands.pop(command_id, None)
         if pending is not None:
+            # Whatever ended it, it must not reach the phone after this.
+            pending.withdraw()
             pending.timer.stop()
             pending.timer.deleteLater()
         return pending

@@ -58,7 +58,7 @@ class ResolveThread(QThread):
         # made Analyzing… slow again).
         self._use_session = settings.use_browser_session
         self._browser = settings.session_browser
-        self._proxy = settings.proxy
+        self._proxy = settings.proxy_for(url)
         # Resolution must run under the same certificate policy the download
         # will: global setting OR this add's own override. Otherwise a
         # self-signed host is rejected during analysis and never gets as far

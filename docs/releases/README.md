@@ -2,8 +2,9 @@
 
 ## Current version
 
-**[GrabLine 1.33.2](1.33.2.md)** marks finished torrents as finished sooner on
-slow drives and shows sizes the same way as GrabLine for Android.
+**[GrabLine 1.33.2](1.33.2.md)** is a large fix release: safer files and
+downloads, working FFmpeg installs, clearer pickers and settings, and sizes that match
+GrabLine for Android.
 
 Get packages from the [latest GitHub release](https://github.com/GrabLine/GrabLine/releases/latest).
 The owner currently keeps only the newest release and version tag. Older binary

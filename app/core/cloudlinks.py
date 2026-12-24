@@ -83,16 +83,27 @@ def _onedrive(url: str, parts: SplitResult) -> str | None:
 _OTHER_SHARE_HOSTS = ("box.com", "dropbox.com", "google.com", "onedrive.live.com")
 
 
+#: Sites with their own unrelated /s/ links (Reddit's app shares, Instagram
+#: stories, Medium posts ...). Rewriting those broke a link that worked.
+_NOT_NEXTCLOUD = (
+    *("reddit.com", "instagram.com", "facebook.com", "medium.com", "threads.net"),
+    *("tiktok.com", "youtube.com", "twitter.com", "x.com", "pinterest.com"),
+    *("weibo.com", "baidu.com", "quora.com", "substack.com", "telegram.org", "t.me"),
+)
+#: A share is /s/TOKEN at the top, or below one install folder and/or
+#: index.php - never deep inside a site's own paths (/r/videos/s/...).
+_NEXTCLOUD_SHARE = re.compile(r"((?:/[-\w.]+)?(?:/index\.php)?/s/[-\w]+)/?")
+
+
 def _nextcloud(url: str, parts: SplitResult) -> str | None:
     # Nextcloud / ownCloud is self-hosted (any host), so this /s/ transform is
-    # the catch-all - skip the other providers whose /s/ we handle elsewhere.
-    if any(_is_provider_host(parts, known) for known in _OTHER_SHARE_HOSTS):
+    # the catch-all - skip the sites whose /s/ means something else.
+    if any(_is_provider_host(parts, known) for known in (*_OTHER_SHARE_HOSTS, *_NOT_NEXTCLOUD)):
         return None
-    match = re.search(r"(/s/[-\w]+)/?$", parts.path)
+    match = _NEXTCLOUD_SHARE.fullmatch(parts.path)
     if not match:
         return None
-    new_path = match.group(1) + "/download"
-    path = parts.path[: match.start()] + new_path
+    path = f"{match.group(1)}/download"
     return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
 
 

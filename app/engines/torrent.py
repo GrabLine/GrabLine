@@ -18,13 +18,13 @@ import contextlib
 import logging
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from app.core import net
+from app.core import diskspace, net
 from app.core.errors import DownloadError
 from app.core.models import Job, JobStatus
 from app.core.settings import Settings
@@ -35,6 +35,12 @@ log = logging.getLogger(__name__)
 _POLL_SECONDS = 0.5
 _PERSIST_SECONDS = 0.3
 _RATIO_TICK_SECONDS = 5.0
+#: A torrent that moved nothing for this long (a dead magnet, no seeds) stops
+#: holding a download slot. It keeps trying; others may start beside it.
+_STALLED_SECONDS = 120.0
+#: Job option: indexes of the torrent's files that were already in the folder
+#: before this job first ran. Those are the user's own and are never deleted.
+_KEEP_OPTION = "existing_files"
 _DHT_ROUTERS = "router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881"
 
 
@@ -374,6 +380,33 @@ class TorrentSession:
         self._flush_lock = threading.Lock()
         self._settings: Settings | None = None
         self._ticker: threading.Thread | None = None
+        #: The manager's current global cap (schedule and polite mode applied);
+        #: None until it has said anything, then the plain setting is used.
+        self._global_rate: int | None = None
+
+    def set_global_rate(self, bytes_per_sec: int) -> None:
+        """Follow the app-wide limit live, including the full-speed window."""
+        with self._lock:
+            if self._global_rate == bytes_per_sec:
+                return
+            self._global_rate = bytes_per_sec
+            if self._session is not None and self._settings is not None:
+                self._session.apply_settings(self._pack(self._settings))
+
+    def find(self, info_hash_hex: str) -> Any:
+        """The live handle for this info-hash, or None."""
+        target = info_hash_hex.strip().lower()
+        with self._lock:
+            session = self._session
+        if session is None or not target:
+            return None
+        try:
+            for handle in session.get_torrents():
+                if str(handle.status().info_hash).lower() == target:
+                    return handle
+        except Exception:  # opaque libtorrent read
+            log.debug("torrent lookup failed", exc_info=True)
+        return None
 
     def configure(self, settings: Settings) -> None:
         """Apply (or re-apply, live) the GrabLine settings to the session."""
@@ -384,6 +417,9 @@ class TorrentSession:
 
     def _pack(self, settings: Settings) -> dict[str, Any]:
         port = settings.torrent_port
+        rate = self._global_rate
+        if rate is None:
+            rate = settings.speed_limit_kbps * 1024
         pack = {
             "listen_interfaces": f"0.0.0.0:{port},[::]:{port}",
             "enable_dht": settings.torrent_dht,
@@ -392,7 +428,7 @@ class TorrentSession:
             "enable_natpmp": settings.torrent_natpmp,
             # When fair-speed is on, per-torrent handle limits own the split so
             # a session-wide cap would fight the equal-share rebalance.
-            "download_rate_limit": (0 if settings.fair_speed else settings.speed_limit_kbps * 1024),
+            "download_rate_limit": 0 if settings.fair_speed else rate,
             "upload_rate_limit": settings.torrent_upload_kbps * 1024,
             "dht_bootstrap_nodes": _DHT_ROUTERS,
             "user_agent": "GrabLine",
@@ -580,6 +616,126 @@ class TorrentSession:
 SESSION = TorrentSession()
 
 
+def _torrent_files(info: Any) -> list[tuple[int, str]]:
+    """(index, relative path) of every real file in a torrent."""
+    lt = _lt()
+    layout = getattr(info, "layout", None)
+    storage = layout() if layout is not None else info.files()
+    return [
+        (index, str(storage.file_path(index)))
+        for index in range(storage.num_files())
+        if not storage.file_flags(index) & lt.file_storage.flag_pad_file
+    ]
+
+
+def _existing_files(info: Any, folder: Path) -> list[int]:
+    """Indexes of the torrent's files that are already in ``folder``."""
+    return [index for index, name in _torrent_files(info) if (folder / name).exists()]
+
+
+def _space_needed(info: Any, folder: Path, priorities: Any) -> int:
+    """Bytes the wanted files will still add to the drive, given what they
+    already occupy there (a resumed or partly downloaded torrent)."""
+    lt = _lt()
+    layout = getattr(info, "layout", None)
+    storage = layout() if layout is not None else info.files()
+    wanted = list(priorities or ())
+    needed = 0
+    for index in range(storage.num_files()):
+        if storage.file_flags(index) & lt.file_storage.flag_pad_file:
+            continue
+        if index < len(wanted) and int(wanted[index]) == 0:
+            continue
+        held = diskspace.allocated_bytes(folder / str(storage.file_path(index)))
+        needed += max(0, int(storage.file_size(index)) - held)
+    return needed
+
+
+def _delete_files(folder: Path, files: list[str], info_hash: str) -> None:
+    """Delete a cancelled torrent's own files and the folders that leaves empty.
+
+    libtorrent lets go of a removed torrent's files a moment later, and Windows
+    refuses to delete an open file, so this keeps trying for a few seconds.
+    """
+    root = folder.resolve()
+    targets = [root / name for name in files]
+    if info_hash:
+        targets.append(root / f".{info_hash}.parts")
+    # Names come from the torrent: never step outside the download folder.
+    targets = [path for path in targets if path.resolve().is_relative_to(root)]
+    wanted = targets
+    deadline = time.monotonic() + 10.0
+    while targets:
+        left = []
+        for path in targets:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                left.append(path)
+        targets = left
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+        if not targets:
+            # A block still on its way to the disk puts a deleted file back.
+            time.sleep(0.5)
+            targets = [path for path in wanted if path.exists()]
+    if targets:
+        log.warning("could not delete %d file(s) of a cancelled torrent", len(targets))
+    parents = {
+        parent
+        for name in files
+        for parent in (root / name).parents
+        if parent != root and parent.is_relative_to(root)
+    }
+    for parent in sorted(parents, key=lambda path: len(path.parts), reverse=True):
+        with contextlib.suppress(OSError):
+            parent.rmdir()  # only ever removes an empty folder
+
+
+def remove_torrent(handle: Any, job: Job, *, delete_files: bool) -> None:
+    """Take a torrent out of the session, optionally with the data this job
+    downloaded. Files that were in the folder before the job are kept: adding
+    a torrent over data you already have (to check or seed it) and then
+    cancelling used to delete that data."""
+    own: list[str] = []
+    info_hash = str(job.options.get("info_hash") or "")
+    if delete_files:
+        info = handle.torrent_file()
+        keep = job.options.get(_KEEP_OPTION)
+        if info is not None and keep is not None:
+            kept = {int(index) for index in keep}
+            own = [name for index, name in _torrent_files(info) if index not in kept]
+    if own:
+        # Stop it and let what was already received reach the disk: a write
+        # still waiting on a slow drive would put a deleted file back.
+        try:
+            handle.pause()
+            SESSION.flush_disk(handle, timeout=10.0)
+        except Exception as exc:  # a full or missing drive: delete what is there
+            log.info("a cancelled torrent's data was not flushed: %s", exc)
+    SESSION.remove(handle)
+    if own:
+        _delete_files(Path(job.dest_dir), own, info_hash)
+
+
+def forget_job(job: Job, *, delete_files: bool) -> None:
+    """Drop a job that is not running from the session: stops seeding, and with
+    ``delete_files`` clears an unfinished download. Runs in the background -
+    waiting for the files to be released must not hold up the window."""
+    handle = SESSION.find(str(job.options.get("info_hash") or ""))
+    if handle is None:
+        return
+
+    def work() -> None:
+        try:
+            remove_torrent(handle, job, delete_files=delete_files)
+        except Exception:  # opaque libtorrent errors; nothing more to do
+            log.warning("could not remove torrent job %s", job.id, exc_info=True)
+
+    threading.Thread(target=work, name="gl-torrent-remove", daemon=True).start()
+
+
 @dataclass
 class _State:
     downloaded: int = 0
@@ -606,6 +762,7 @@ class TorrentDownload:
         self._named = False
         self._handle: Any = None
         self._download_limit = 0  # bytes/sec; 0 = unlimited
+        self._last_progress = time.monotonic()
 
     # ------------------------------------------------------------- control
 
@@ -627,6 +784,12 @@ class TorrentDownload:
     def bytes_downloaded(self) -> int:
         return self._state.downloaded
 
+    @property
+    def stalled(self) -> bool:
+        """Nothing arrived for a while. The manager then stops counting this
+        torrent against the download slots."""
+        return time.monotonic() - self._last_progress >= _STALLED_SECONDS
+
     # ----------------------------------------------------------------- run
 
     def run(self) -> JobStatus:
@@ -640,6 +803,9 @@ class TorrentDownload:
             return JobStatus.FAILED
         handle = SESSION.add(params)
         self._handle = handle
+        self._last_progress = time.monotonic()
+        with contextlib.suppress(Exception):
+            handle.clear_error()  # a retry starts clean, not on the old error
         handle.unset_flags(lt.torrent_flags.auto_managed)
         handle.resume()  # a re-added (resumed) torrent may still be paused
         with contextlib.suppress(Exception):
@@ -671,7 +837,20 @@ class TorrentDownload:
                 )
             )
         params.save_path = self.job.dest_dir
+        if self.job.options.get(_KEEP_OPTION) is None:
+            info = getattr(params, "ti", None)
+            if info is not None:
+                self._note_existing_files(info)
+            else:
+                # A magnet only learns its file list from the swarm. Hold it at
+                # that point so the folder can be looked at before anything is
+                # written into it (released in _on_metadata).
+                params.flags |= lt.torrent_flags.upload_mode
         return params
+
+    def _note_existing_files(self, info: Any) -> None:
+        existing = _existing_files(info, Path(self.job.dest_dir))
+        self.job.options = self.db.patch_job_options(self.job.id, {_KEEP_OPTION: existing})
 
     def _persist_info_hash(self, handle: Any) -> None:
         """Record the torrent's info-hash on the job so the detail panel can find
@@ -685,9 +864,7 @@ class TorrentDownload:
             return
         if self.job.options.get("info_hash") == info_hash:
             return
-        merged = {**self.job.options, "info_hash": info_hash}
-        self.db.update_job_options(self.job.id, merged)
-        self.job = replace(self.job, options=merged)
+        self.job.options = self.db.patch_job_options(self.job.id, {"info_hash": info_hash})
 
     def _apply_options(self, lt: Any, handle: Any) -> None:
         options = self.job.options
@@ -713,7 +890,7 @@ class TorrentDownload:
         writing_logged = False
         while True:
             if self._cancel_event.is_set():
-                SESSION.remove(handle, delete_files=True)
+                remove_torrent(handle, self.job, delete_files=True)
                 self.db.update_job_downloaded(self.job.id, 0)
                 self.db.set_job_status(self.job.id, JobStatus.CANCELLED)
                 return JobStatus.CANCELLED
@@ -731,7 +908,18 @@ class TorrentDownload:
 
             if status.has_metadata and not metadata_seen:
                 metadata_seen = True
-                self._on_metadata(lt, handle)
+                self._last_progress = time.monotonic()
+                try:
+                    self._on_metadata(lt, handle)
+                    info = handle.torrent_file()
+                    if info is not None:
+                        folder = Path(self.job.dest_dir)
+                        priorities = self.job.options.get("file_priorities")
+                        diskspace.ensure_space(folder, _space_needed(info, folder, priorities))
+                except DownloadError as exc:
+                    handle.pause()
+                    self.db.set_job_status(self.job.id, JobStatus.FAILED, error=str(exc))
+                    return JobStatus.FAILED
 
             done = int(status.total_done)
             total = int(status.total_wanted)
@@ -747,8 +935,10 @@ class TorrentDownload:
                         writing_logged = True
                         log.info("torrent job %s: pieces verified, writing to disk", self.job.id)
                     done = _bytes_on_disk(handle, total)
-            self._state.downloaded = done
             now = time.monotonic()
+            if done > self._state.downloaded or status.download_payload_rate > 0:
+                self._last_progress = now
+            self._state.downloaded = done
             if now - last_persist >= _PERSIST_SECONDS:
                 last_persist = now
                 self.db.update_job_downloaded(self.job.id, self._state.downloaded)
@@ -767,6 +957,10 @@ class TorrentDownload:
             self._named = True
             self.db.update_job_filename(self.job.id, str(info.name()))
             self.db.update_job_total(self.job.id, int(info.total_size()))
+        if info is not None and self.job.options.get(_KEEP_OPTION) is None:
+            self._note_existing_files(info)
+            handle.unset_flags(lt.torrent_flags.upload_mode)
+            handle.resume()
         priorities = self.job.options.get("file_priorities")
         if priorities:
             handle.prioritize_files([int(p) for p in priorities])

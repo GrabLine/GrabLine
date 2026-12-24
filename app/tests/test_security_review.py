@@ -9,6 +9,7 @@ you can only really prove by watching what crosses a socket.
 from __future__ import annotations
 
 import ssl
+import sys
 from pathlib import Path
 
 import pytest
@@ -365,13 +366,15 @@ def test_disk_space_needed_is_measured_from_progress_not_apparent_size(db: Datab
 
     part = dest / "big.bin.gl-part"
     with open(part, "wb") as handle:  # sparse: apparent size 10 MB, nothing written
-        handle.truncate(10_000_000)
+        if sys.platform == "win32":  # truncate() writes real zeros there
+            from app.core import winfile
+
+            assert winfile.reserve_sparse(handle, 10_000_000)
+        else:
+            handle.truncate(10_000_000)
     assert part.stat().st_size == 10_000_000
 
-    # Nothing is recorded as written, so the whole file is still to come -
-    # on every platform. (Windows has no st_blocks to ask about the real
-    # allocation, so anything derived from the part file's own size is wrong
-    # there too; only recorded progress is trustworthy.)
+    # Nothing is written and nothing is allocated: the whole file is to come.
     assert task._bytes_still_needed(part, 10_000_000) == 10_000_000
 
     # Once segments carry progress, that is what counts.
@@ -572,3 +575,125 @@ def test_an_unreachable_host_does_not_block_on_pinning(db: Database, dest: Path)
         assert manager.settings.trusted_certificates == {}
     finally:
         manager.shutdown()
+
+
+def test_a_changed_certificate_stops_the_job_without_holding_up_the_app(
+    db: Database, dest: Path, monkeypatch
+):
+    """The check connects to the server, so it must not run under the lock the
+    window needs - and nothing may be downloaded before it has passed."""
+    import threading
+
+    from app.core import net
+    from app.core.manager import DownloadManager
+    from app.core.models import JobStatus
+
+    manager = DownloadManager(db, max_concurrent=0)
+    lock_free: list[bool] = []
+    ran: list[int] = []
+
+    def fingerprint(_host: str, _port: int, *, proxy: str | None = None) -> str:
+        def probe() -> None:
+            got = manager._cond.acquire(timeout=5)
+            lock_free.append(got)
+            if got:
+                manager._cond.release()
+
+        other = threading.Thread(target=probe)
+        other.start()
+        other.join()
+        return "SHA256:new"
+
+    class Task:
+        def run(self) -> JobStatus:
+            ran.append(1)
+            return JobStatus.COMPLETED
+
+        def cancel(self) -> None:
+            pass
+
+    monkeypatch.setattr(net, "peer_fingerprint", fingerprint)
+    try:
+        manager.settings.auto_start_downloads = False
+        manager.settings.remember_certificate("nas.test", "SHA256:old")
+        job = manager.add_url(
+            "https://nas.test/f.bin", dest_dir=str(dest), filename="f.bin", insecure=True
+        )
+        manager._create_task(job)
+        assert lock_free == []  # building the task makes no connection
+        manager._run_job(job, Task())  # type: ignore[arg-type]
+        assert lock_free == [True] and ran == []
+        stored = db.get_job(job.id)
+        assert stored is not None and stored.status is JobStatus.FAILED
+        assert "has changed" in (stored.error or "")
+        # Whether to trust the new certificate is for the user, not a timer.
+        assert job.id not in manager._retry_at and stored.retry_count == 0
+        # Cancelled while the check was running: it ends as cancelled.
+        manager._active[job.id] = Task()  # type: ignore[assignment]
+        manager.cancel(job.id)
+        manager._run_job(job, Task())  # type: ignore[arg-type]
+        stored = db.get_job(job.id)
+        assert stored is not None and stored.status is JobStatus.CANCELLED and ran == []
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("by_user", [True, False])
+def test_a_cancel_after_a_pause_is_not_lost(db: Database, dest: Path, monkeypatch, by_user: bool):
+    """Paused (by the user or the schedule), then cancelled while the slow
+    certificate check still runs: it ends cancelled, not paused or completed."""
+    import threading
+
+    from app.core.manager import DownloadManager
+    from app.core.models import JobStatus
+
+    checking, go_on = threading.Event(), threading.Event()
+
+    def check(_job: object) -> None:
+        checking.set()
+        go_on.wait(10)
+
+    manager = DownloadManager(db, max_concurrent=1)
+    monkeypatch.setattr(manager, "_check_pinned_certificate", check)
+    try:
+        job = manager.add_url(
+            "https://127.0.0.1:9/f.bin", dest_dir=str(dest), filename="f.bin", insecure=True
+        )
+        assert checking.wait(10)
+        worker = manager._threads[job.id]
+        if by_user:
+            manager.pause(job.id)
+        else:
+            manager._active[job.id].pause()
+            manager._paused_by_schedule.add(job.id)
+        manager.cancel(job.id)
+        go_on.set()
+        worker.join(10)
+        stored = db.get_job(job.id)
+        assert stored is not None and stored.status is JobStatus.CANCELLED
+        assert job.id not in manager._paused_by_schedule and not manager._user_cancelled
+    finally:
+        go_on.set()
+        manager.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("proxy", "used"),
+    [
+        (None, None),
+        ("socks5://p.test:1080", "socks5://p.test:1080"),
+        ("https://p.test:8443", None),  # cannot carry it: asked directly, never skipped
+    ],
+)
+def test_the_certificate_is_asked_for_the_way_the_download_goes(monkeypatch, proxy, used):
+    from app.core import net, proxysocket
+
+    asked: list[str | None] = []
+
+    def connect(through: str | None, _host: str, _port: int, *, timeout: float) -> object:
+        asked.append(through)
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(proxysocket, "open_connection", connect)
+    assert net.peer_fingerprint("h.test", proxy=proxy) is None
+    assert asked == [used]

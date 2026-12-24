@@ -39,6 +39,7 @@ class _CaptionButton(QPushButton):
         self._danger = danger
         self.setFixedSize(40, _BAR_HEIGHT - 8)
         self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.retint()
 
@@ -90,12 +91,12 @@ class TitleBar(QFrame):
         self._buttons: list[_CaptionButton] = []
         self._max_btn: _CaptionButton | None = None
         if not dialog:
-            mini = _CaptionButton("minimize", "Minimize")
+            mini = _CaptionButton("minimize", t("Minimize"))
             mini.clicked.connect(window.showMinimized)
-            self._max_btn = _CaptionButton("maximize", "Maximize")
+            self._max_btn = _CaptionButton("maximize", t("Maximize"))
             self._max_btn.clicked.connect(self._toggle_maximized)
             self._buttons += [mini, self._max_btn]
-        close = _CaptionButton("cancel", "Close", danger=True)
+        close = _CaptionButton("cancel", t("Close"), danger=True)
         close.clicked.connect(window.close)
         self._buttons.append(close)
         for btn in self._buttons:
