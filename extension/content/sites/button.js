@@ -162,7 +162,7 @@
     button.addEventListener("click", async (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (!currentUrl) return;
+      if (!currentUrl || !kit.startWorking(button)) return;
       // Hand the URL to GrabLine; its Download Info dialog picks the quality.
       feedback(await grablineSend({ cmd: "grab", url: currentUrl }));
     });

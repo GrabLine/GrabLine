@@ -72,7 +72,9 @@ jobs:
 
       - name: Type check (mypy, strict on core)
         timeout-minutes: 5
-        run: mypy app
+        run: |
+          mypy app --platform linux
+          mypy app --platform win32
 
       - name: Tests (segmenter, resume, kill -9 milestone)
         timeout-minutes: 12

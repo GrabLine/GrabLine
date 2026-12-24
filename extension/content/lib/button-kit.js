@@ -87,9 +87,30 @@
     return { host, shadow, button };
   }
 
+  // Buttons whose click is still on its way to GrabLine. The first click after
+  // a start can take several seconds; without a sign people click again.
+  const working = new WeakSet();
+
+  // Show at once that the click counted. False when one is already under way,
+  // so an impatient second click is not a second download.
+  function startWorking(button) {
+    if (working.has(button)) return false;
+    working.add(button);
+    button.style.opacity = "0.55";
+    button.style.cursor = "progress";
+    return true;
+  }
+
+  function settle(button) {
+    working.delete(button);
+    button.style.opacity = "1";
+    button.style.cursor = "pointer";
+  }
+
   // Reset the button to its resting logo look (after a feedback swap, or when
   // shown for a fresh target).
   function resetButton(button) {
+    settle(button);
     button.style.background = "transparent";
     button.style.padding = "0";
     button.replaceChildren(logoImg());
@@ -111,6 +132,7 @@
   // The check/cross flash after a grab, then hand back to the caller's hide.
   function showFeedback(button, reply, onDone) {
     const failed = reply?.type === "error";
+    settle(button);
     button.replaceChildren(iconSvg(failed ? ICON.error : ICON.check));
     button.style.background = failed ? COLORS.warn : COLORS.ok;
     button.style.padding = "";
@@ -181,6 +203,7 @@
     logoImg,
     createButton,
     resetButton,
+    startWorking,
     placeInCorner,
     showFeedback,
     watchCorner,

@@ -60,7 +60,8 @@ def test_run_script_appends_file_path(tmp_path: Path):
     command = shlex.join([sys.executable, str(script), str(marker)])
     assert scripts.run_script(command, str(target))
     deadline = time.time() + 5
-    while time.time() < deadline and not marker.exists():
+    # Until it has been written, not only created.
+    while time.time() < deadline and not (marker.exists() and marker.read_text()):
         time.sleep(0.05)
     assert marker.read_text().strip() == str(target)
 
@@ -155,14 +156,14 @@ def test_wait_for_network_gates_and_fast_retries(db: Database, monkeypatch: pyte
     manager = DownloadManager(db, max_concurrent=0)
     try:
         manager.settings.wait_for_network = True
-        monkeypatch.setattr("app.core.manager.connectivity.is_online", lambda: False)
+        monkeypatch.setattr("app.core.manager.connectivity.is_online", lambda **_: False)
         _await_net_probe(manager, expected=False)
         assert manager.downloads_allowed_now() is False
 
         # A failed job waiting out a long backoff...
         manager._retry_at[42] = time.monotonic() + 300
         # ...retries immediately once the internet returns.
-        monkeypatch.setattr("app.core.manager.connectivity.is_online", lambda: True)
+        monkeypatch.setattr("app.core.manager.connectivity.is_online", lambda **_: True)
         _await_net_probe(manager, expected=True)
         assert manager.downloads_allowed_now() is True
         # The reconnect zeroes the backoff; the live scheduler thread may then

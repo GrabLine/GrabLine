@@ -207,10 +207,11 @@ class DashboardView(QWidget):
         # The graphs animate at 60fps between these, so this path must stay light
         # or it stalls that animation into a judder (the reason the heavy work
         # below is throttled).
-        self._tiles["current"].set_value(motion.fmt_speed(reading.current))
-        self._tiles["average"].set_value(motion.fmt_speed(reading.average))
-        self._tiles["peak"].set_value(motion.fmt_speed(reading.peak))
-        self._tiles["eta"].set_value(motion.fmt_eta(reading.eta_seconds))
+        # A card with a title and no value looks broken, so idle says so.
+        self._tiles["current"].set_value(motion.fmt_speed(reading.current) or "0 B/s")
+        self._tiles["average"].set_value(motion.fmt_speed(reading.average) or "0 B/s")
+        self._tiles["peak"].set_value(motion.fmt_speed(reading.peak) or "0 B/s")
+        self._tiles["eta"].set_value(motion.fmt_eta(reading.eta_seconds) or "-")
         self._tiles["active"].set_value(str(active), t("downloads"))
 
         system = self._system.sample()

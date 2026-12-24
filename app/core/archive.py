@@ -17,11 +17,14 @@ from __future__ import annotations
 import bz2
 import gzip
 import lzma
+import os
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -239,7 +242,33 @@ def extract(
     if kind == "single":
         return _extract_single(path, dest)
     target = _dest_dir(path, dest)
+    ours = not target.exists()
     target.mkdir(parents=True, exist_ok=True)
+    try:
+        _extract_into(path, target, kind, passwords, members)
+    except BaseException as exc:
+        if ours:
+            _discard_failed(target, everything=isinstance(exc, PasswordRequired))
+        raise
+    return target
+
+
+def _discard_failed(target: Path, *, everything: bool) -> None:
+    """Clear away the folder a failed extraction made for itself. Files that
+    did come out of a damaged archive are kept; after a wrong password there
+    is only noise."""
+    if not everything and any(item.is_file() for item in target.rglob("*")):
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def _extract_into(
+    path: Path,
+    target: Path,
+    kind: str | None,
+    passwords: Sequence[str],
+    members: Sequence[str] | None,
+) -> None:
     try:
         if kind == "zip":
             _extract_zip(path, target, passwords, members)
@@ -251,7 +280,6 @@ def extract(
             raise DownloadError("GrabLine does not know how to extract this file type.")
     except (zipfile.BadZipFile, tarfile.TarError) as exc:
         raise DownloadError(f"the archive could not be read ({exc})") from exc
-    return target
 
 
 def _check_declared_size(total: int) -> None:
@@ -308,8 +336,11 @@ def _extract_zip(
                 # This exception subclasses RuntimeError, so catch it first.
                 _extract_external(path, target, passwords, members)
                 return
-            except RuntimeError:
-                continue  # wrong password - try the next saved one
+            except (RuntimeError, zipfile.BadZipFile, zlib.error):
+                # Wrong password - try the next one. The old zip encryption
+                # only checks one byte, so a wrong password gets past it once
+                # in 256 times and shows up as damaged data instead.
+                continue
     raise PasswordRequired("this archive is password-protected")
 
 
@@ -324,6 +355,36 @@ def _extract_tar(path: Path, target: Path, members: Sequence[str] | None) -> Non
         bundle.extractall(target, members=selected, filter="data")
 
 
+def _installed_tool(name: str) -> str | None:
+    """A tool in its usual install folder. Neither the 7-Zip nor the WinRAR
+    installer adds itself to PATH, so looking there alone missed both."""
+    if sys.platform != "win32":
+        return None
+    else:
+        import winreg
+
+        folders = []
+        if name == "7z":
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(hive, r"SOFTWARE\7-Zip") as key:
+                        folders.append(str(winreg.QueryValueEx(key, "Path")[0]))
+                except OSError:
+                    continue
+        product = {"7z": "7-Zip", "unrar": "WinRAR"}.get(name)
+        if product is None:
+            return None
+        for variable in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+            root = os.environ.get(variable)
+            if root:
+                folders.append(str(Path(root) / product))
+        for folder in folders:
+            candidate = Path(folder) / f"{name}.exe"
+            if candidate.is_file():
+                return str(candidate)
+        return None
+
+
 def _external_tool(path: Path, *, listing: bool = False) -> str:
     """The best available tool for a .rar/.7z (or an AES .zip via 7z)."""
     rar = path.name.lower().endswith(".rar")
@@ -332,7 +393,7 @@ def _external_tool(path: Path, *, listing: bool = False) -> str:
     else:
         candidates = ("7z", "7za", "unar", "unrar") if rar else ("7z", "7za", "unar")
     for name in candidates:
-        tool = shutil.which(name)
+        tool = shutil.which(name) or _installed_tool(name)
         if tool:
             return tool
     raise DownloadError(
@@ -341,7 +402,7 @@ def _external_tool(path: Path, *, listing: bool = False) -> str:
     )
 
 
-def _run_tool(command: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_tool(command: list[str], *, timeout: float = 600) -> subprocess.CompletedProcess[str]:
     # stdin closed so a tool that wants to prompt for a password fails fast
     # instead of hanging. Arg list only, never a shell string (S1).
     encoding = None
@@ -350,15 +411,20 @@ def _run_tool(command: list[str]) -> subprocess.CompletedProcess[str]:
         # filenames (or crashing the pipe reader) before the path guard sees them.
         command = [*command[:2], "-sccUTF-8", *command[2:]]
         encoding = "utf-8"
-    return subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        encoding=encoding,
-        stdin=subprocess.DEVNULL,
-        timeout=600,
-        **proc.hidden(),
-    )
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding=encoding,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            **proc.hidden(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DownloadError("the archive tool stopped responding") from exc
+    except OSError as exc:
+        raise DownloadError(f"the archive tool could not start ({exc})") from exc
 
 
 def _guard_external_entries(path: Path, target: Path, members: Sequence[str] | None) -> None:
@@ -386,6 +452,8 @@ def _extract_external(
     name = Path(tool).stem.lower()
     selected = list(members or ())
     last_output = ""
+    # Room for a slow drive (about 1 MB/s) however large the archive is.
+    timeout = max(3600.0, path.stat().st_size / (1024 * 1024))
     for password in ["", *passwords]:
         if name in ("7z", "7za"):
             # -p always present so 7z never prompts; empty means "no password".
@@ -398,7 +466,7 @@ def _extract_external(
             if password:
                 command += ["-password", password]
             command += [str(path), *selected]
-        result = _run_tool(command)
+        result = _run_tool(command, timeout=timeout)
         if result.returncode == 0:
             return
         last_output = (result.stderr or result.stdout or "").strip()

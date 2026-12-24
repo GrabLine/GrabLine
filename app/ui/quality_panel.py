@@ -51,12 +51,16 @@ class _ThumbnailFetcher(QThread):
         self._url = url
 
     def run(self) -> None:
-        try:
-            response = httpx.get(self._url, timeout=5, follow_redirects=True)
+        # Picture servers drop a connection now and then; one more try fills the
+        # frame that otherwise stays empty. A missing picture is only cosmetic.
+        for _attempt in range(2):
+            try:
+                response = httpx.get(self._url, timeout=5, follow_redirects=True)
+            except httpx.HTTPError:
+                continue
             if response.status_code == 200:
                 self.loaded.emit(response.content)
-        except httpx.HTTPError:
-            pass  # a missing thumbnail is cosmetic
+            return
 
 
 class QualityPanel(chrome.Dialog):

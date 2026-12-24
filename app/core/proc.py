@@ -13,6 +13,10 @@ import subprocess
 import sys
 from typing import Any
 
+#: ``creationflags`` that keep a console window from appearing while leaving a
+#: program's own windows alone (unlike ``hidden``, for tools without any).
+NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def clean_env() -> dict[str, str] | None:
     """Environment for launching a *system* program from a frozen build, with the
@@ -62,4 +66,5 @@ def hidden() -> dict[str, Any]:
             "startupinfo": startupinfo,
             "creationflags": subprocess.CREATE_NO_WINDOW,
         }
-    return {}
+    else:
+        return {}

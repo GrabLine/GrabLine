@@ -440,7 +440,7 @@ def test_insufficient_disk_space_fails_cleanly(
     import shutil as real_shutil
 
     fake_usage = real_shutil.disk_usage(dest)._replace(free=1024)
-    monkeypatch.setattr("app.core.downloader.shutil.disk_usage", lambda _p: fake_usage)
+    monkeypatch.setattr("app.core.diskspace.shutil.disk_usage", lambda _p: fake_usage)
     url = server.add("/huge.bin", payload(1 * MB, 43))
     job = db.create_job(url, str(dest), "huge.bin")
 

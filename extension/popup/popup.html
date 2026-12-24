@@ -9,22 +9,25 @@
       <img src="../icons/icon32.png" alt="" width="20" height="20" />
       <strong>GrabLine</strong>
       <span id="ext-version" class="version"></span>
-      <span id="status" class="status">checking…</span>
+      <span id="status" class="status" role="status">checking…</span>
     </header>
 
     <section id="pairing-help" class="help" hidden>
-      Not paired with the desktop app. Run
-      <code>python -m app.native_host.install</code>, then reload this
-      extension.
+      GrabLine is not connected to this browser yet. Open the GrabLine app and
+      go to Settings, Browser Integration, <strong>Pair browsers</strong>. Then
+      close and reopen this window. No app yet?
+      <a href="https://github.com/GrabLine/GrabLine/releases" target="_blank"
+        rel="noreferrer">Download GrabLine</a>.
     </section>
 
     <section>
+      <p id="notice" class="notice" role="alert" hidden></p>
       <div class="actions">
         <button id="open-app" class="primary">Open GrabLine</button>
         <button id="grab-tab">Grab this tab</button>
       </div>
       <div class="paste-row">
-        <input id="paste-url" type="url" placeholder="Paste a link to download" />
+        <input id="paste-url" type="url" aria-label="Link to download" placeholder="Paste a link to download" />
         <button id="paste-send">Send</button>
       </div>
     </section>
@@ -74,7 +77,7 @@
     </footer>
 
     <div class="settings-link">
-      <a id="open-settings">Open GrabLine settings</a>
+      <button id="open-settings" type="button">Open GrabLine settings</button>
     </div>
 
     <script src="../content/lib/messaging.js"></script>

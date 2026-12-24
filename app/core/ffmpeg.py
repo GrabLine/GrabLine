@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import platform
 import shutil
 import subprocess
@@ -147,11 +148,24 @@ def ensure_ffmpeg(
     # videos queued together both find no FFmpeg, both fetch ~30 MB, and the
     # second unpack rewrites the binary the first one is already running -
     # which surfaces as a merge failing on a half-written executable.
+    installed = managed_binary("ffmpeg", target_dir)
+    before = _stamp(installed)
     with _install_lock:
+        # Somebody else finished the same install while this call waited.
+        if _stamp(installed) not in (None, before):
+            return installed
         return _install_ffmpeg(target_dir, pins, progress, verify_run, proxy)
 
 
 _install_lock = threading.Lock()
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_ino
 
 
 def _install_ffmpeg(
@@ -171,28 +185,44 @@ def _install_ffmpeg(
             "install FFmpeg manually and set its path in Settings"
         )
     target_dir.mkdir(parents=True, exist_ok=True)
-    with net.build_client(
-        proxy=proxy,
-        follow_redirects=True,
-        timeout=httpx.Timeout(60.0, connect=15.0),
-    ) as client:
-        for archive in archives:
-            _install_archive(client, archive, target_dir, progress)
-    ffmpeg_path = managed_binary("ffmpeg", target_dir)
-    if not ffmpeg_path.is_file():
-        raise DownloadError("the verified FFmpeg archive did not contain an ffmpeg binary")
-    if verify_run:
+    # Unpacked and tried out next to its final place: whatever goes wrong, an
+    # FFmpeg that already works stays, and a broken one is never found later.
+    with tempfile.TemporaryDirectory(dir=target_dir, prefix=".new-") as fresh:
+        staging = Path(fresh)
+        with net.build_client(
+            proxy=proxy,
+            follow_redirects=True,
+            timeout=httpx.Timeout(60.0, connect=15.0),
+        ) as client:
+            for archive in archives:
+                _install_archive(client, archive, staging, progress)
+        candidate = managed_binary("ffmpeg", staging)
+        if not candidate.is_file():
+            raise DownloadError("the verified FFmpeg archive did not contain an ffmpeg binary")
+        if verify_run:
+            _try_out(candidate)
+        try:
+            for binary in staging.iterdir():
+                os.replace(binary, target_dir / binary.name)
+        except OSError as exc:
+            raise DownloadError(f"could not put FFmpeg in place: {exc}") from exc
+    return managed_binary("ffmpeg", target_dir)
+
+
+def _try_out(binary: Path) -> None:
+    try:
         result = subprocess.run(  # argument list only - no shell, ever (S1)
-            [str(ffmpeg_path), "-version"],
+            [str(binary), "-version"],
             capture_output=True,
             text=True,
             timeout=30,
             **proc.hidden(),
         )
-        if result.returncode != 0:
-            raise DownloadError("the installed FFmpeg binary failed to run")
-        log.info("installed %s", result.stdout.splitlines()[0] if result.stdout else "ffmpeg")
-    return ffmpeg_path
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DownloadError("the installed FFmpeg binary failed to run") from exc
+    if result.returncode != 0:
+        raise DownloadError("the installed FFmpeg binary failed to run")
+    log.info("installed %s", result.stdout.splitlines()[0] if result.stdout else "ffmpeg")
 
 
 def _install_archive(

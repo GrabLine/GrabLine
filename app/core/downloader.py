@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import secrets
-import shutil
+import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -29,7 +29,7 @@ from typing import IO
 
 import httpx
 
-from app.core import naming, net
+from app.core import diskspace, naming, net
 from app.core.errors import DownloadError
 from app.core.models import Job, JobStatus, Segment
 from app.core.probe import ProbeResult, probe
@@ -145,16 +145,34 @@ def _reserve_space(handle: IO[bytes], total: int) -> bool:
     emulates itself by writing zeros over the whole file when the filesystem
     can't reserve space (exFAT, most network mounts), so a 20GB download would
     sit at 0% for minutes before its first byte landed. The raw syscall just
-    reports that it can't.
+    reports that it can't. Windows has its own way: see winfile.
     """
-    reserve = getattr(os, "fallocate", None)  # Linux only
-    if reserve is None:
-        return False
-    try:
-        reserve(handle.fileno(), 0, 0, total)
-    except OSError:
-        return False
-    return True
+    if sys.platform == "win32":
+        from app.core import winfile
+
+        return winfile.reserve_sparse(handle, total)
+    else:
+        reserve = getattr(os, "fallocate", None)  # Linux only
+        if reserve is None:
+            return False
+        try:
+            reserve(handle.fileno(), 0, 0, total)
+        except OSError:
+            return False
+        return True
+
+
+def _clear_sparse(path: Path) -> None:
+    """Make a finished download an ordinary file again. Windows refuses to
+    mount an ISO that still carries the sparse attribute. Best effort."""
+    if sys.platform == "win32":
+        from app.core import winfile
+
+        try:
+            with open(path, "r+b", buffering=0) as handle:
+                winfile.set_sparse(handle, False)
+        except OSError:
+            log.debug("could not clear the sparse attribute on %s", path, exc_info=True)
 
 
 def plan_segments(total_size: int, connections: int) -> list[tuple[int, int | None]]:
@@ -539,43 +557,28 @@ class SegmentedDownload:
             return False
         return False
 
-    #: Refuse to fill the disk to the brim (S6).
-    DISK_SPACE_MARGIN = 64 * 1024 * 1024
-
     def _bytes_still_needed(self, part: Path, total: int) -> int:
-        """How many bytes this download has yet to write.
+        """How much more disk space this download will take.
 
         Emphatically *not* ``total - part.stat().st_size``: a preallocated part
         file is sparse, so its apparent size is the full length from the moment
         it is created while none of those blocks are allocated yet. Measuring
         that way made the free-space check read "0 bytes needed" for a download
-        that had not written a thing - the check passed on a disk that could
-        not possibly hold the file. Segment progress is the real answer; it
-        counts bytes actually received.
+        that had not written a thing.
+
+        Received bytes alone are not the answer either. Where the space was
+        really reserved up front, the part already owns the full length, and
+        asking for the rest again refused to resume downloads that fit. So the
+        larger of "received" and "allocated on disk" is already paid for.
         """
-        if not self._segments:
-            # No progress records yet, so nothing is known to be written. The
-            # part file's own size cannot fill the gap: it is preallocated
-            # sparse, so it reports the full length immediately - and on
-            # Windows there is not even an st_blocks to ask about the real
-            # allocation. Assuming the whole file is still to come is the only
-            # answer that is right on every platform, and erring toward "needs
-            # more space" is the safe direction for a disk-space check.
-            return total
         done = sum(segment.downloaded for segment in self._segments)
-        return max(0, total - done)
+        return max(0, total - max(done, diskspace.allocated_bytes(part)))
 
     def _preallocate(self, part: Path) -> None:
         part.parent.mkdir(parents=True, exist_ok=True)
         total = self.job.total_size
         if total:
-            needed = self._bytes_still_needed(part, total)
-            free = shutil.disk_usage(part.parent).free
-            if free < needed + self.DISK_SPACE_MARGIN:
-                raise DownloadError(
-                    "not enough free disk space for this download "
-                    f"(need {needed} more bytes plus headroom, {free} free)"
-                )
+            diskspace.ensure_space(part.parent, self._bytes_still_needed(part, total))
         if not part.exists():
             part.touch()
         if total:
@@ -587,7 +590,7 @@ class SegmentedDownload:
                     # must be truncated or _finalize fails its size check.
                     handle.truncate(total)
                 elif current < total and not _reserve_space(handle, total):
-                    handle.truncate(total)  # sparse, and instant
+                    handle.truncate(total)  # sparse, and instant (macOS)
 
     # ------------------------------------------------------------ workers
 
@@ -636,12 +639,11 @@ class SegmentedDownload:
         """Record the tolerated connection count on the job. Best effort - a
         failure here costs a slower retry, never the download."""
         try:
-            options = dict(self.job.options)
-            if options.get("learned_connections") == count:
+            if self.job.options.get("learned_connections") == count:
                 return
-            options["learned_connections"] = count
-            self.db.update_job_options(self.job.id, options)
-            self.job.options = options
+            self.job.options = self.db.patch_job_options(
+                self.job.id, {"learned_connections": count}
+            )
         except Exception:  # pragma: no cover - bookkeeping must never fail a job
             log.debug("could not persist the learned connection count", exc_info=True)
 
@@ -1135,6 +1137,7 @@ class SegmentedDownload:
             content_type=self._content_type,
         )
         dest = naming.unique_path(Path(job.dest_dir) / name)
+        _clear_sparse(part)
         os.replace(part, dest)
         if dest.name != job.filename:
             job.filename = dest.name
@@ -1167,8 +1170,12 @@ class SegmentedDownload:
     def _request_stop(self, reason: StopReason) -> None:
         with self._reason_lock:
             if self._reason is StopReason.NONE or (
-                self._reason is StopReason.FULL_STREAM
-                and reason in (StopReason.PAUSE, StopReason.CANCEL)
+                (
+                    self._reason is StopReason.FULL_STREAM
+                    and reason in (StopReason.PAUSE, StopReason.CANCEL)
+                )
+                # Paused, then cancelled before it had stopped: the cancel counts.
+                or (self._reason is StopReason.PAUSE and reason is StopReason.CANCEL)
             ):
                 self._reason = reason
         self._stop_event.set()

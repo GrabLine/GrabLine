@@ -122,7 +122,8 @@ def _windows_default_browser_id() -> str | None:  # pragma: no cover - windows-o
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
             prog_id, _ = winreg.QueryValueEx(handle, "ProgId")
         return str(prog_id)
-    return None
+    else:
+        return None
 
 
 def _darwin_default_browser_id(home: Path) -> str | None:  # pragma: no cover - macos-only

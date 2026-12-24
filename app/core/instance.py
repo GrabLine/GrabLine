@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import time
 from pathlib import Path
 from typing import IO
 
@@ -27,7 +28,10 @@ def pid_file() -> Path:
     return paths.data_dir() / "grabline.pid"
 
 
-def write_pid(path: Path | None = None) -> None:
+def write_pid(path: Path | None = None) -> bool:
+    """Claim the "GrabLine is running" marker. False when another live
+    instance holds it - checking and claiming are one step, so of two launches
+    in the same moment only one can win."""
     global _held, _held_path
     target = path or pid_file()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -35,13 +39,36 @@ def write_pid(path: Path | None = None) -> None:
     if not _try_lock(handle):
         # Another instance owns it. Nothing to claim, and its pid must stand.
         handle.close()
-        return
+        return not _locking_works  # no locks here: nothing says we are second
     handle.seek(0)
     handle.truncate()
     handle.write(str(os.getpid()))
     handle.flush()
     _held = handle
     _held_path = target
+    closing_file(target).unlink(missing_ok=True)
+    return True
+
+
+def closing_file(pid_path: Path | None = None) -> Path:
+    return (pid_path or pid_file()).with_suffix(".closing")
+
+
+def mark_closing(path: Path | None = None) -> None:
+    """Say that this instance is shutting down, so a new launch waits for it
+    to finish instead of handing its work to an app that is going away."""
+    with contextlib.suppress(OSError):
+        closing_file(path).write_text(str(os.getpid()))
+
+
+def wait_until_closed(path: Path | None = None, *, timeout: float = 30.0) -> bool:
+    """Wait for the running instance to let go. False if it did not in time."""
+    deadline = time.monotonic() + timeout
+    while app_is_running(path):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
 
 
 def clear_pid(path: Path | None = None) -> None:
@@ -52,6 +79,7 @@ def clear_pid(path: Path | None = None) -> None:
         _held = None
         _held_path = None
     (path or pid_file()).unlink(missing_ok=True)
+    closing_file(path).unlink(missing_ok=True)
 
 
 def app_is_running(path: Path | None = None) -> bool:
@@ -88,13 +116,13 @@ def _pid_alive(target: Path) -> bool:
         return False
     if sys.platform == "win32":  # pragma: no cover - windows-only
         return _pid_running_windows(pid)
-    try:
-        os.kill(pid, 0)  # signal 0: existence check only (POSIX semantics)
-    except ProcessLookupError:
-        return False
-    except PermissionError:  # pragma: no cover - pid exists, owned by someone else
-        return True
     else:
+        try:
+            os.kill(pid, 0)  # signal 0: existence check only (POSIX semantics)
+        except ProcessLookupError:
+            return False
+        except PermissionError:  # pragma: no cover - pid exists, owned by someone else
+            return True
         return True
 
 

@@ -22,6 +22,7 @@ from app.core.credentials import CredentialStore
 from app.core.downloader import RATE_LIMIT_MARKER, SegmentedDownload
 from app.core.errors import DownloadError
 from app.core.ffmpeg import find_ffmpeg
+from app.core.models import AUTO_QUEUE as AUTO_QUEUE
 from app.core.models import Job, JobKind, JobStatus, Queue
 from app.core.probe import ProbeResult
 from app.core.ratelimit import RateLimiter
@@ -35,15 +36,9 @@ from app.engines.manifest import HlsVariant
 from app.engines.smart import MediaInfo, QualityOption, SmartDownload, remove_leftover_partials
 from app.engines.torrent import SESSION as TORRENT_SESSION
 from app.engines.torrent import TorrentDownload, TorrentStats
+from app.engines.torrent import forget_job as forget_torrent
 
 log = logging.getLogger(__name__)
-
-#: "No queue was chosen for this add - apply the automatic rules" (a category
-#: queue, else the configured default queue, else the global default).
-#: Distinct from ``None``, which is a real, explicit choice meaning "the
-#: default queue, no named queue". SQLite row ids start at 1, so -1 can never
-#: collide with a queue.
-AUTO_QUEUE = -1
 
 #: "every queue" for _pending_order - distinct from None, which is the real
 #: default queue. Same reasoning as AUTO_QUEUE.
@@ -177,6 +172,9 @@ class JobView:
     notes: str = ""
     queue_id: int | None = None
     queue_name: str | None = None
+    #: Still being worked on whatever ``status`` says: the worker has not let go
+    #: of it yet, or an automatic retry is due.
+    unsettled: bool = False
 
     @property
     def display_name(self) -> str:
@@ -275,10 +273,17 @@ class DownloadManager:
         self._fair_probe_until = 0.0
         # Last fair cap pushed to each job (so torrent/handle updates are quiet).
         self._fair_applied: dict[int, int] = {}
+        # The same for engines capped through one number (torrent handles).
+        self._handle_applied: dict[int, int] = {}
         # job id -> monotonic deadline at which an auto-retry becomes due.
         self._retry_at: dict[int, float] = {}
         # Jobs paused because the download window closed; resumed when it opens.
         self._paused_by_schedule: set[int] = set()
+        # Running jobs the user asked to pause: their pause must not be mistaken
+        # for one of ours, or the schedule / next launch would undo it.
+        self._user_paused: set[int] = set()
+        #: Running jobs the user cancelled; see _run_job.
+        self._user_cancelled: set[int] = set()
         # wait-for-network probe state (assume online until proven otherwise).
         self._net_checked = 0.0
         self._net_ok = True
@@ -455,6 +460,8 @@ class DownloadManager:
             if rate != self._applied_rate:
                 self.limiter.set_rate(rate)
                 self._applied_rate = rate
+        with contextlib.suppress(Exception):  # opaque libtorrent errors
+            TORRENT_SESSION.set_global_rate(rate)
         self._note_fair_share_state(len(self._active))
         self._apply_fair_speed()
 
@@ -500,7 +507,7 @@ class DownloadManager:
             return
 
         def probe() -> None:
-            online = connectivity.is_online()
+            online = connectivity.is_online(proxy=self.settings.proxy)
             with self._cond:
                 was_online = self._net_ok
                 self._net_ok = online
@@ -530,15 +537,15 @@ class DownloadManager:
         # Window closed: pause anything running and remember it.
         for job_id, task in list(self._active.items()):
             task.pause()
-            self._paused_by_schedule.add(job_id)
+            if job_id not in self._user_paused:
+                self._paused_by_schedule.add(job_id)
 
     # -------------------------------------------------- per-download speed cap
 
-    def _job_limiter_for(self, job: Job) -> RateLimiter | None:
-        kbps = int(job.options.get("speed_limit_kbps") or 0)
-        if kbps <= 0:
-            self._job_limiters.pop(job.id, None)
-            return None
+    def _job_limiter_for(self, job: Job) -> RateLimiter:
+        # Always the same object, unlimited when no cap is set: the running
+        # download holds it, so a cap set later applies at once.
+        kbps = max(0, int(job.options.get("speed_limit_kbps") or 0))
         limiter = self._job_limiters.get(job.id)
         if limiter is None:
             limiter = RateLimiter(kbps * 1024)
@@ -641,6 +648,7 @@ class DownloadManager:
         active = dict(self._active)
         if not active:
             self._fair_applied.clear()
+            self._handle_applied.clear()
             return
         if not self.settings.fair_speed:
             caps = {job_id: 0 for job_id in active}
@@ -649,16 +657,24 @@ class DownloadManager:
         stale = [job_id for job_id in self._fair_applied if job_id not in active]
         for job_id in stale:
             self._fair_applied.pop(job_id, None)
+            self._handle_applied.pop(job_id, None)
         for job_id, task in active.items():
             rate = max(0, int(caps.get(job_id, 0)))
-            if self._fair_applied.get(job_id) == rate:
-                continue
-            self._fair_applied[job_id] = rate
-            self._fair_limiter_for(job_id).set_rate(rate)
+            if self._fair_applied.get(job_id) != rate:
+                self._fair_applied[job_id] = rate
+                self._fair_limiter_for(job_id).set_rate(rate)
             apply = getattr(task, "set_download_limit", None)
-            if callable(apply):
+            if not callable(apply):
+                continue
+            # A torrent has no limiter to sleep in; its handle takes one number,
+            # the tighter of its fair share and its own limit.
+            own = self._job_limiters.get(job_id)
+            limits = [value for value in (rate, own.rate if own else 0) if value > 0]
+            handle_rate = min(limits) if limits else 0
+            if self._handle_applied.get(job_id) != handle_rate:
+                self._handle_applied[job_id] = handle_rate
                 with contextlib.suppress(Exception):
-                    apply(rate)
+                    apply(handle_rate)
 
     def _host_limiter_for(self, job: Job) -> RateLimiter | None:
         """The shared limiter for a job's server host, if a per-host cap is
@@ -682,40 +698,27 @@ class DownloadManager:
         job = self.db.get_job(job_id)
         if job is None:
             return
-        options = dict(job.options)
-        if kbps > 0:
-            options["speed_limit_kbps"] = kbps
-        else:
-            options.pop("speed_limit_kbps", None)
-        self.db.update_job_options(job_id, options)
-        job.options = options
+        key = "speed_limit_kbps"
+        job.options = self.db.patch_job_options(
+            job_id, {key: kbps} if kbps > 0 else {}, remove=() if kbps > 0 else (key,)
+        )
         self._job_limiter_for(job)  # create/update/drop the live limiter
 
     def set_job_connections(self, job_id: int, connections: int) -> None:
         """Pin one download to exactly ``connections`` parallel connections
         (0 clears it back to automatic). Takes effect when the download
         (re)starts - live segments aren't torn down mid-flight."""
-        job = self.db.get_job(job_id)
-        if job is None:
-            return
-        options = dict(job.options)
         if connections > 0:
-            options["connections"] = max(1, min(MAX_CONNECTIONS, connections))
+            pinned = max(1, min(MAX_CONNECTIONS, connections))
+            self.db.patch_job_options(job_id, {"connections": pinned})
         else:
-            options.pop("connections", None)
-        self.db.update_job_options(job_id, options)
-        job.options = options
+            self.db.patch_job_options(job_id, {}, remove=("connections",))
 
     def _set_job_option(self, job_id: int, key: str, value: str) -> None:
-        job = self.db.get_job(job_id)
-        if job is None:
-            return
-        options = dict(job.options)
         if value.strip():
-            options[key] = value.strip()
+            self.db.patch_job_options(job_id, {key: value.strip()})
         else:
-            options.pop(key, None)
-        self.db.update_job_options(job_id, options)
+            self.db.patch_job_options(job_id, {}, remove=(key,))
 
     def set_job_tags(self, job_id: int, tags: str) -> None:
         """Free-form tags/labels ('work, iso, later'); searchable in the UI."""
@@ -827,29 +830,21 @@ class DownloadManager:
     def set_job_start_at(self, job_id: int, when: datetime | None) -> None:
         """Download later: hold this job until ``when`` (None starts it
         normally again)."""
-        job = self.db.get_job(job_id)
-        if job is None:
-            return
-        options = dict(job.options)
         if when is not None:
-            options["start_at"] = when.isoformat(timespec="minutes")
+            self.db.patch_job_options(job_id, {"start_at": when.isoformat(timespec="minutes")})
         else:
-            options.pop("start_at", None)
-        self.db.update_job_options(job_id, options)
+            self.db.patch_job_options(job_id, {}, remove=("start_at",))
         self._kick()
 
     def set_job_after(self, job_id: int, after_job_id: int | None) -> None:
         """Job dependency: hold this download until ``after_job_id`` has
         COMPLETED ('download B only after A finishes'). None clears it."""
-        job = self.db.get_job(job_id)
-        if job is None or after_job_id == job_id:
+        if after_job_id == job_id:
             return
-        options = dict(job.options)
         if after_job_id:
-            options["after_job"] = after_job_id
+            self.db.patch_job_options(job_id, {"after_job": after_job_id})
         else:
-            options.pop("after_job", None)
-        self.db.update_job_options(job_id, options)
+            self.db.patch_job_options(job_id, {}, remove=("after_job",))
         self._kick()
 
     def _queue_for(self, filename: str) -> int | None:
@@ -1307,18 +1302,33 @@ class DownloadManager:
         certificate policy a download from that host would."""
         from app.engines.cloud import list_folder
 
-        return list_folder(url, self.credentials, insecure=insecure or self.settings.insecure_ssl)
+        return list_folder(
+            url,
+            self.credentials,
+            insecure=insecure or self.settings.insecure_ssl,
+            proxy=self.settings.proxy_for(url),
+        )
 
     # ------------------------------------------------------------ control
 
     def pause(self, job_id: int) -> None:
         with self._cond:
             active = self._active.get(job_id)
+            self._paused_by_schedule.discard(job_id)
+            if active is not None:
+                self._user_paused.add(job_id)
+            retrying = self._retry_at.pop(job_id, None) is not None
         if active is not None:
             active.pause()
             return
         job = self.db.get_job(job_id)
-        if job is not None and job.status is JobStatus.QUEUED:
+        if job is None:
+            return
+        if job.status is JobStatus.PAUSED:
+            self.db.set_auto_resume(job_id, False)
+        elif job.status is JobStatus.QUEUED or (job.status is JobStatus.FAILED and retrying):
+            # A failed download waiting for its automatic retry is still "going"
+            # as far as the user can see, so Pause has to stop that too.
             self.db.set_job_status(job_id, JobStatus.PAUSED)
 
     def resume(self, job_id: int) -> None:
@@ -1337,6 +1347,9 @@ class DownloadManager:
     def cancel(self, job_id: int) -> None:
         with self._cond:
             active = self._active.get(job_id)
+            self._paused_by_schedule.discard(job_id)
+            if active is not None:
+                self._user_cancelled.add(job_id)
         if active is not None:
             active.cancel()
             return
@@ -1352,6 +1365,9 @@ class DownloadManager:
         ):
             job.part_path.unlink(missing_ok=True)
             self._discard_scratch(job)
+            if job.kind is JobKind.SMART:
+                self.db.patch_job_options(job_id, {}, remove=("output_stem",))
+                self.db.update_job_downloaded(job_id, 0)
             self.db.clear_segments(job_id)
             self.db.set_job_status(job_id, JobStatus.CANCELLED)
 
@@ -1364,8 +1380,12 @@ class DownloadManager:
         gigabytes that nothing would ever remove."""
         if job.kind is JobKind.HLS:
             shutil.rmtree(hls_work_dir(job.part_path), ignore_errors=True)
-        elif job.kind is JobKind.SMART and not job.options.get("name_from_metadata"):
+        elif job.kind is JobKind.SMART and (
+            job.options.get("output_stem") or not job.options.get("name_from_metadata")
+        ):
             remove_leftover_partials(Path(job.dest_dir), job.filename)
+        elif job.kind is JobKind.TORRENT:
+            forget_torrent(job, delete_files=True)
 
     def remove(self, job_id: int, *, force: bool = False) -> None:
         """Drop a job from the list/history, whatever state it is in.
@@ -1396,12 +1416,19 @@ class DownloadManager:
         if job.status is not JobStatus.COMPLETED:
             job.part_path.unlink(missing_ok=True)
             self._discard_scratch(job)
+        elif job.kind is JobKind.TORRENT:
+            # Off the list means finished with it: without this it went on
+            # seeding, invisibly, until GrabLine was closed.
+            forget_torrent(job, delete_files=False)
         self.db.delete_job(job_id)
 
     def snapshot(self) -> list[JobView]:
         with self._cond:
             active = dict(self._active)
             pending_removal = frozenset(self._pending_removal)
+            # Not over yet: about to be retried, or stopped by GrabLine itself
+            # (schedule, battery, lost network) until it may go on.
+            retrying = frozenset(self._retry_at) | frozenset(self._paused_by_schedule)
         # What comes out of here is a pure function of the stored rows and the
         # live byte counters, so when neither has moved the previous answer is
         # still exactly right. Worth caching: the UI polls this twice a second
@@ -1409,7 +1436,7 @@ class DownloadManager:
         # and re-parses each one's JSON options - the main reason a long
         # download history made the whole app feel heavier.
         live = tuple(sorted((job_id, task.bytes_downloaded) for job_id, task in active.items()))
-        token = (self.db.revision, live, pending_removal)
+        token = (self.db.revision, live, pending_removal, retrying)
         cached = self._snapshot_cache
         if cached is not None and cached[0] == token:
             return list(cached[1])
@@ -1448,6 +1475,7 @@ class DownloadManager:
                     notes=str(job.options.get("notes") or ""),
                     queue_id=job.queue_id,
                     queue_name=queue_names.get(job.queue_id) if job.queue_id is not None else None,
+                    unsettled=task is not None or job.id in retrying,
                 )
             )
         self._snapshot_cache = (token, views)
@@ -1461,11 +1489,17 @@ class DownloadManager:
             self._cond.notify_all()
         for task in active:
             task.pause()
+        # One deadline for all of them: waiting the full timeout per thread made
+        # quitting with several stuck servers take most of a minute.
+        deadline = time.monotonic() + timeout
         self._scheduler.join(timeout=timeout)
         with self._cond:
             threads = list(self._threads.values())
         for thread in threads:
-            thread.join(timeout=timeout)
+            thread.join(timeout=max(0.1, deadline - time.monotonic()))
+        # Whatever only the timed window had paused continues next launch too.
+        for job_id in list(self._paused_by_schedule):
+            self.db.set_auto_resume(job_id)
         # The torrent ratio ticker is a process-wide daemon that holds a
         # Settings reference; drop it so a closed test DB cannot trip it.
         TORRENT_SESSION.detach()
@@ -1502,7 +1536,7 @@ class DownloadManager:
         host = (parts.hostname or "").lower()
         if not host:
             return
-        seen = net.peer_fingerprint(host, parts.port or 443)
+        seen = net.peer_fingerprint(host, parts.port or 443, proxy=self.settings.proxy_for(target))
         if seen is None:
             return
         pinned = self.settings.trusted_certificates.get(host)
@@ -1520,35 +1554,36 @@ class DownloadManager:
             )
 
     def _create_task(self, job: Job) -> DownloadTask:
-        job_kbps = int(job.options.get("speed_limit_kbps") or 0)
         proxy = self.settings.proxy
+        user_agent = self.settings.user_agent or None
         # Recomputed on every start - so a resumed, retried or mirrored job
         # picks up the policy in force now, not the one it was created under.
         insecure = self.insecure_for(job)
-        if insecure:
-            self._check_pinned_certificate(job)
         fair_limiter = self._fair_limiter_for(job.id)
+        # The same live caps for every engine: app-wide, this download, its
+        # server, and its fair share.
+        caps = [self.limiter, self._job_limiter_for(job), self._host_limiter_for(job), fair_limiter]
+        limiters = [cap for cap in caps if cap is not None]
         if job.kind is JobKind.SMART:
-            # yt-dlp takes one number: the tighter of the global and per-job cap.
-            # Fair-speed is applied live in the progress hook via fair_limiter.
-            rates = [r for r in (self.limiter.rate, job_kbps * 1024) if r]
             return SmartDownload(
                 self.db,
                 job,
                 ffmpeg_path=find_ffmpeg(self.settings),
-                ratelimit=min(rates) if rates else None,
-                fair_limiter=fair_limiter,
-                proxy=proxy,
+                limiters=limiters,
+                proxy=self.settings.proxy_for(job.url),
                 insecure=insecure,
+                user_agent=user_agent,
             )
         if job.kind is JobKind.HLS:
-            # FFmpeg-driven jobs are not rate-limited (Phase 3 polish).
             return HlsDownload(
                 self.db,
                 job,
                 ffmpeg_path=find_ffmpeg(self.settings),
                 proxy=proxy,
                 insecure=insecure,
+                limiters=limiters,
+                bypass_hosts=self.settings.proxy_bypass,
+                user_agent=user_agent,
             )
         if job.kind is JobKind.TORRENT:
             return TorrentDownload(self.db, job, settings=self.settings)
@@ -1560,6 +1595,8 @@ class DownloadManager:
                 insecure=insecure,
                 proxy=proxy,
                 proxy_bypass=self.settings.proxy_bypass,
+                user_agent=user_agent,
+                limiters=limiters,
             )
         # Fair sharing of the connection budget across simultaneous downloads.
         # TCP fairness is per-flow, so without this the first download's N flows
@@ -1594,7 +1631,7 @@ class DownloadManager:
             proxy=proxy,
             headers=job.options.get("http_headers") or None,
             bypass_hosts=self.settings.proxy_bypass,
-            user_agent=self.settings.user_agent or None,
+            user_agent=user_agent,
             insecure=insecure,
         )
 
@@ -1654,13 +1691,20 @@ class DownloadManager:
             self._apply_global_rate()  # honor the nightly full-speed window
             self._apply_download_schedule()  # start/stop within the timed window
             self._promote_due_retries()  # re-queue failed jobs whose backoff elapsed
-            if self.downloads_allowed_now() and len(self._active) < self.max_concurrent:
+            if self.downloads_allowed_now() and self._slots_used() < self.max_concurrent:
                 job = self._next_queued()
                 if job is not None:
                     self._start_job(job)
                     return True
             self._cond.wait(timeout=0.5)
         return True
+
+    def _slots_used(self) -> int:
+        """Downloads counting against the limit. A torrent nothing arrives for
+        gives its slot to someone who can use it, or one dead magnet would hold
+        up the whole list. At most a second full set can run that way."""
+        stalled = sum(1 for task in self._active.values() if getattr(task, "stalled", False))
+        return len(self._active) - min(stalled, self.max_concurrent)
 
     def _start_job(self, job: Job) -> None:
         """Build the task and hand it a thread. Caller holds _cond.
@@ -1696,7 +1740,8 @@ class DownloadManager:
         active_in_queue: dict[int | None, int] = {}
         unfinished_in_queue: dict[int | None, int] = {}
         for job in jobs:
-            if job.id in self._active:
+            task = self._active.get(job.id)
+            if task is not None and not getattr(task, "stalled", False):
                 active_in_queue[job.queue_id] = active_in_queue.get(job.queue_id, 0) + 1
             if job.status in (
                 JobStatus.QUEUED,
@@ -1738,11 +1783,15 @@ class DownloadManager:
         after = int(job.options.get("after_job") or 0)
         if after:
             dependency = by_id.get(after)
-            # A deleted dependency no longer blocks; a cancelled one counts as
-            # finished, everything else (incl. pending retries) still blocks.
-            if dependency is not None and dependency.status not in (
-                JobStatus.COMPLETED,
-                JobStatus.CANCELLED,
+            # A deleted dependency no longer blocks. A cancelled one counts as
+            # finished, and so does one that failed for good - otherwise this
+            # job would wait forever with nothing left to wait for. A failure
+            # with a retry coming still blocks.
+            if dependency is not None and (
+                dependency.id in self._active
+                or dependency.id in self._retry_at
+                or dependency.status
+                not in (JobStatus.COMPLETED, JobStatus.CANCELLED, JobStatus.FAILED)
             ):
                 return False
         queue = queues.get(job.queue_id) if job.queue_id else None
@@ -1803,11 +1852,12 @@ class DownloadManager:
         if not mirrors:
             return False
         next_url = mirrors.pop(0)
-        options = dict(job.options)
-        options["mirrors"] = mirrors
-        if options.get("http_headers"):
-            options["http_headers"] = net.scoped_headers(options["http_headers"], next_url, job.url)
-        self.db.update_job_options(job_id, options)
+        changes: dict[str, Any] = {"mirrors": mirrors}
+        if job.options.get("http_headers"):
+            changes["http_headers"] = net.scoped_headers(
+                job.options["http_headers"], next_url, job.url
+            )
+        self.db.patch_job_options(job_id, changes)
         # A different URL is a different file as far as resume is concerned:
         # drop the partial data and checkpoints so nothing gets stitched wrong.
         with contextlib.suppress(OSError):
@@ -1876,7 +1926,21 @@ class DownloadManager:
 
     def _run_job(self, job: Job, task: DownloadTask) -> None:
         status = JobStatus.FAILED
+        refused = False
         try:
+            # The policy this task was built with, not the one in force by now.
+            if getattr(task, "insecure", self.insecure_for(job)):
+                # Here, not in _create_task: it connects to the server, and the
+                # scheduler holds the lock the window needs. The task has not
+                # sent anything yet, so a changed certificate still stops it.
+                try:
+                    self._check_pinned_certificate(job)
+                except DownloadError as exc:
+                    # Never retried on its own: whether to trust the new
+                    # certificate is the user's decision, not a timer's.
+                    refused = True
+                    self.db.set_job_status(job.id, JobStatus.FAILED, error=str(exc))
+                    return
             status = task.run()
             log.info("job %s (%s) finished with status %s", job.id, job.filename, status.value)
         except Exception:
@@ -1892,6 +1956,13 @@ class DownloadManager:
             with self._cond:
                 self._active.pop(job.id, None)
                 self._threads.pop(job.id, None)
+                paused_by_user = job.id in self._user_paused
+                self._user_paused.discard(job.id)
+                cancelled = job.id in self._user_cancelled
+                self._user_cancelled.discard(job.id)
+                if status is JobStatus.PAUSED and not paused_by_user and not cancelled:
+                    # Shutdown or the schedule stopped it, not the user.
+                    self.db.set_auto_resume(job.id)
                 if job.id in self._pending_removal:
                     # Force-removed mid-flight: drop it, don't retry or record.
                     self._pending_removal.discard(job.id)
@@ -1905,6 +1976,13 @@ class DownloadManager:
                     self._fair_limiters.pop(job.id, None)
                     self._fair_applied.pop(job.id, None)
                     self._record_completion(job.id)
-                elif status is JobStatus.FAILED and not self._schedule_retry(job.id):
+                elif status in (JobStatus.FAILED, JobStatus.PAUSED) and cancelled:
+                    self.cancel(job.id)  # it stopped before it noticed the cancel
+                elif (
+                    status is JobStatus.FAILED
+                    and not refused
+                    and not paused_by_user
+                    and not self._schedule_retry(job.id)
+                ):
                     self._try_mirror(job.id)
                 self._cond.notify_all()

@@ -487,7 +487,7 @@
   button.addEventListener("click", async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!currentTarget) return;
+    if (!currentTarget || !kit.startWorking(button)) return;
     const media = mediaUrlFor(currentTarget);
     const reply = await grablineSend({ cmd: "grab", url: media.url, sniff: media.fromPage });
     // Quick inline feedback, then fade away.

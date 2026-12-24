@@ -76,8 +76,8 @@ LIGHT = Palette(
     border="#dbe0ea",
     border2="#edf0f6",
     text="#161b24",
-    text2="#5a6473",
-    text3="#98a1b2",
+    text2="#4b5563",
+    text3="#5f6a7b",
     accent="#2563eb",
     accent_h="#1d4ed8",
     accent_dim="rgba(37,99,235,0.12)",
@@ -85,11 +85,11 @@ LIGHT = Palette(
     accent_on="#ffffff",
     st_downloading="#2563eb",
     st_queued="#4b6bb0",
-    st_paused="#8a8a8a",
-    st_done="#1f9d55",
+    st_paused="#666c76",
+    st_done="#17783f",
     st_failed="#cf222e",
-    st_cancelled="#8a8a8a",
-    ok="#1f9d55",
+    st_cancelled="#666c76",
+    ok="#17783f",
     warn="#cf222e",
     g_dl="#2563eb",
     g_ul="#db6d28",
@@ -121,10 +121,10 @@ DARK = Palette(
     accent_on="#ffffff",
     st_downloading="#2563eb",
     st_queued="#6b93e8",
-    st_paused="#6b7280",
+    st_paused="#8b95a7",
     st_done="#3fb950",
     st_failed="#f85149",
-    st_cancelled="#6b7280",
+    st_cancelled="#8b95a7",
     ok="#3fb950",
     warn="#f85149",
     g_dl="#2563eb",
@@ -310,6 +310,9 @@ def stylesheet(p: Palette) -> str:
         background: {p.accent}; color: {p.accent_on}; border: 1px solid {p.accent};
     }}
     QPushButton:default:hover {{ background: {p.accent_h}; border-color: {p.accent_h}; }}
+    QPushButton:default:disabled {{
+        background: {p.surface}; color: {p.text3}; border-color: {p.border2};
+    }}
     QPushButton[accent="true"] {{
         background: {p.accent}; color: {p.accent_on}; border: 1px solid {p.accent};
     }}
@@ -361,7 +364,28 @@ def stylesheet(p: Palette) -> str:
         border-radius: 0;
     }}
     QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {p.text3}; }}
-    QComboBox:drop-down {{ border: none; width: 18px; }}
+    QComboBox:drop-down {{
+        subcontrol-origin: padding; subcontrol-position: center right;
+        border: none; width: 22px;
+    }}
+    QComboBox:down-arrow {{
+        image: url("{asset_path("chevron-down.svg")}"); width: 10px; height: 10px;
+    }}
+    QAbstractSpinBox {{ padding-right: 22px; }}
+    QAbstractSpinBox:up-button, QAbstractSpinBox:down-button {{
+        subcontrol-origin: border; width: 20px; border: none; background: transparent;
+    }}
+    QAbstractSpinBox:up-button {{ subcontrol-position: top right; margin-top: 2px; }}
+    QAbstractSpinBox:down-button {{ subcontrol-position: bottom right; margin-bottom: 2px; }}
+    QAbstractSpinBox:up-button:hover, QAbstractSpinBox:down-button:hover {{
+        background: {p.row_hover};
+    }}
+    QAbstractSpinBox:up-arrow {{
+        image: url("{asset_path("chevron-up.svg")}"); width: 9px; height: 9px;
+    }}
+    QAbstractSpinBox:down-arrow {{
+        image: url("{asset_path("chevron-down.svg")}"); width: 9px; height: 9px;
+    }}
     QComboBox QAbstractItemView {{
         background: {p.surface};
         color: {p.text};
@@ -384,6 +408,19 @@ def stylesheet(p: Palette) -> str:
         background: {p.accent}; border-color: {p.accent};
     }}
     QCheckBox:indicator:checked {{ image: url("{asset_path("check.svg")}"); }}
+    /* The same box for rows that can be ticked; the system one is nearly
+       invisible on a dark list. */
+    QListView:indicator, QTreeView:indicator, QTableView:indicator {{
+        width: 15px; height: 15px; border-radius: 3px;
+        border: 1px solid {p.text3}; background: {p.surface};
+    }}
+    QListView:indicator:checked, QTreeView:indicator:checked, QTableView:indicator:checked {{
+        background: {p.accent}; border-color: {p.accent};
+        image: url("{asset_path("check.svg")}");
+    }}
+    QListView:indicator:indeterminate, QTreeView:indicator:indeterminate {{
+        background: {p.accent_dim}; border-color: {p.accent};
+    }}
 
     /* --- tabs --- */
     QTabWidget:pane {{ border: 1px solid {p.border}; border-radius: {RADIUS["md"]}px; top: -1px; }}

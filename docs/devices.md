@@ -51,6 +51,7 @@ this PC** in **Settings, Phones and PCs**.
 | --- | --- |
 | The phone keeps trying and then gives up | Check both are on the same network and not on a guest Wi-Fi that keeps devices apart. A VPN on the phone can also block local addresses. |
 | Nothing reaches the PC at all | Windows asked about the firewall the first time GrabLine listened, and **Cancel** blocks it. Open **Windows Security, Firewall and network protection, Allow an app through firewall**, find GrabLine and tick **Private**. |
+| The phone is on the PC's own **Mobile hotspot** and cannot reach it | Windows treats its own hotspot as a public network. In the same list, tick **Public** for GrabLine too, or connect both to the same Wi-Fi router. Untick it again when you no longer use the hotspot. |
 | The phone says the PC's identity changed | GrabLine was reinstalled or its data was reset, so the PC has a new key. Remove the PC on the phone and pair again. |
 | The QR code will not scan | Make the window bigger or move closer, or use **Enter the code by hand**. |
 | The PC is listed as offline | Make sure GrabLine is running on the PC and **Allow phones and PCs to connect** is on in **Settings, Phones and PCs**. |
