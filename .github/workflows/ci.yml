@@ -82,7 +82,21 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
 
-  # The full suite runs on Linux above. This second job runs the
+  extension:
+    name: extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Tests (GrabLine Connect)
+        run: deno test --allow-read extension/test
+
+  # The full suite runs on Linux above. This job runs the
   # platform-sensitive parts on Windows and macOS, because building for a
   # platform is not the same as having run anything on it: path handling,
   # reserved filenames, subprocess/startupinfo behaviour, the reveal-in-folder

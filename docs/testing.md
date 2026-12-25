@@ -79,9 +79,9 @@ Windows Sandbox supports a subset and cannot certify persistent reboot/login.
 ## CI scope
 
 [CI](../.github/workflows/ci.yml) runs the full non-public-network Python suite,
-lint, formatting and type analysis on Ubuntu 22.04 / Python 3.12. A second matrix
-runs selected platform-sensitive cases on Windows and macOS. The extension Deno
-suite and opt-in Windows audit are separate commands. Native release builds
+lint, formatting and type analysis on Ubuntu 22.04 / Python 3.12. A second job
+runs the extension Deno suite, and a matrix runs selected platform-sensitive cases
+on Windows and macOS. The opt-in Windows audit is a separate command. Native release builds
 run on each target OS; a successful build is distinct from a complete feature audit.
 
 ## Recorded 1.32.15 baseline

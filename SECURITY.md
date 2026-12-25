@@ -43,7 +43,7 @@ trust boundaries, the listener's rules and past hardening work.
 ## Supported versions
 
 The [latest published version](https://github.com/GrabLine/GrabLine/releases/latest)
-is the supported release. Older versions are not patched separately; the owner
-currently retains only the latest release/tag. Include the exact commit if the
+is the supported release. Older versions are not patched separately, even
+where their downloads are still available. Include the exact commit if the
 finding affects unreleased source. Historical release notes remain in
 [docs/releases](docs/releases/README.md).
