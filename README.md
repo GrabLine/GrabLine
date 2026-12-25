@@ -9,7 +9,6 @@ No ads, no account, no tracking and no trial period.
 
 [![Latest version][download-badge]][releases]
 [![Downloads][count-badge]][releases]
-[![Stars][stars-badge]][stars]
 [![CI][ci-badge]][ci]
 [![License: AGPL-3.0][license-badge]][license]
 
@@ -49,7 +48,7 @@ right one. Then add the browser extension: [GrabLine Connect for Firefox][amo], 
 
 ## Features
 
-| | |
+| Area | What you get |
 | --- | --- |
 | **Files** | Up to 32 connections per file, resume, automatic retries, mirrors and checksums |
 | **Video and audio** | Choose the quality first; playlists, subtitles, chapters, trimming, conversion and sponsor skipping |
@@ -186,6 +185,4 @@ separately, not bundled in the installers.
 [ci-badge]: https://img.shields.io/github/actions/workflow/status/GrabLine/GrabLine/ci.yml?branch=main&label=CI
 [license-badge]: https://img.shields.io/badge/license-AGPL--3.0--or--later-2563EB
 [discussions]: https://github.com/GrabLine/GrabLine/discussions
-[stars]: https://github.com/GrabLine/GrabLine/stargazers
 [count-badge]: https://img.shields.io/github/downloads/GrabLine/GrabLine/total?label=downloads&color=2563EB
-[stars-badge]: https://img.shields.io/github/stars/GrabLine/GrabLine?label=stars&color=2563EB
