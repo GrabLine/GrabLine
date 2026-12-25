@@ -7,9 +7,9 @@ downloads, working FFmpeg installs, clearer pickers and settings, and sizes that
 GrabLine for Android.
 
 Get packages from the [latest GitHub release](https://github.com/GrabLine/GrabLine/releases/latest).
-The owner currently keeps only the newest release and version tag. Older binary
-assets and old tag URLs were removed; the documents below preserve historical
-notes, not downloadable or separately maintained builds.
+Downloads and tags are kept from 1.32.15 onwards. Those of older versions were
+removed; the documents below preserve their notes. Only the latest release gets
+fixes.
 
 ## Historical notes
 

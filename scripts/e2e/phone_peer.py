@@ -17,6 +17,7 @@ the peer. Never run this against a real profile: it always uses a temp dir.
 
 from __future__ import annotations
 
+import hashlib
 import http.server
 import json
 import os
@@ -77,7 +78,9 @@ class _Media(http.server.BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("ETag", f'"{name}-v1"')
+        # A digest, not the name: the name comes from the request line.
+        etag = hashlib.sha256(name.encode()).hexdigest()[:16]
+        self.send_header("ETag", f'"{etag}"')
         self.end_headers()
         if head:
             return
