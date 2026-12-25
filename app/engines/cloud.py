@@ -16,17 +16,20 @@ import logging
 import re
 import ssl
 import threading
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import httpx
 
-from app.core import naming, net, paths
+from app.core import diskspace, naming, net, paths, proxysocket
 from app.core.credentials import CredentialStore
 from app.core.errors import DownloadError
 from app.core.models import Job, JobStatus
+from app.core.ratelimit import RateLimiter
 from app.db.database import Database
 
 log = logging.getLogger(__name__)
@@ -88,14 +91,21 @@ class CloudDownload:
         insecure: bool = False,
         proxy: str | None = None,
         proxy_bypass: tuple[str, ...] = (),
+        user_agent: str | None = None,
+        limiters: Sequence[RateLimiter] = (),
     ) -> None:
         self.db = db
         self.job = job
         self.store = credentials
-        #: WebDAV is HTTP, so it goes through the app's proxy like everything
-        #: else. (ftp/sftp/s3 use their own libraries' transports.)
-        self.proxy = proxy
+        #: Every protocol here goes through the app's proxy, unless the server
+        #: is on the "connect directly" list.
+        self.proxy = None if net.bypasses_proxy(job.url, proxy_bypass) else proxy
         self.proxy_bypass = proxy_bypass
+        self.user_agent = user_agent
+        #: App-wide, per-download, per-host and fair-share speed caps, live.
+        self._limiters = tuple(limiters)
+        self._space = diskspace.SpaceGuard(Path(job.dest_dir))
+        self._stopping = threading.Event()  # wakes a limiter's sleep
         #: Accept an invalid/self-signed certificate for this job's transport
         #: (the manager passes ``global setting OR this job's override``).
         #: Applies to the TLS-bearing schemes - ftps, webdavs, s3 over https.
@@ -110,9 +120,11 @@ class CloudDownload:
 
     def pause(self) -> None:
         self._pause.set()
+        self._stopping.set()
 
     def cancel(self) -> None:
         self._cancel.set()
+        self._stopping.set()
 
     @property
     def bytes_downloaded(self) -> int:
@@ -142,7 +154,7 @@ class CloudDownload:
 
     # -------------------------------------------------------- state helpers
 
-    def _sink(self, identity: str | None = None) -> tuple[Path, int]:
+    def _sink(self, identity: str | None = None, *, total: int | None = None) -> tuple[Path, int]:
         """The .part file and where to resume from.
 
         ``identity`` is whatever the protocol can say about *which* remote
@@ -169,13 +181,16 @@ class CloudDownload:
                 part.unlink(missing_ok=True)
                 offset = 0
         if identity is not None and str(self.job.options.get(_IDENTITY_OPTION) or "") != identity:
-            options = dict(self.job.options)
-            options[_IDENTITY_OPTION] = identity
-            self.job.options = options
-            with contextlib.suppress(Exception):  # a note, never fatal to a download
-                self.db.update_job_options(self.job.id, options)
+            self._remember_identity(identity)
+        if total:
+            diskspace.ensure_space(part.parent, max(0, total - offset))
         self._downloaded = offset
         return part, offset
+
+    def _remember_identity(self, identity: str) -> None:
+        self.job.options[_IDENTITY_OPTION] = identity
+        with contextlib.suppress(Exception):  # a note, never fatal to a download
+            self.db.patch_job_options(self.job.id, {_IDENTITY_OPTION: identity})
 
     def _check(self) -> None:
         if self._cancel.is_set():
@@ -186,9 +201,10 @@ class CloudDownload:
     _last_persist = 0.0
 
     def _advance(self, n: int) -> None:
-        import time
-
         self._downloaded += n
+        for limiter in self._limiters:
+            limiter.throttle(n, self._stopping)
+        self._space.check()
         now = time.monotonic()
         if now - self._last_persist >= _PERSIST_SECONDS:
             self._last_persist = now
@@ -230,7 +246,9 @@ class CloudDownload:
     def _run_ftp(self, *, secure: bool) -> JobStatus:
         parts = urlsplit(self.job.url)
         remote = unquote(parts.path)
-        ftp = _connect_ftp(self.job.url, self.store, secure=secure, insecure=self.insecure)
+        ftp = _connect_ftp(
+            self.job.url, self.store, secure=secure, insecure=self.insecure, proxy=self.proxy
+        )
         try:
             ftp.voidcmd("TYPE I")
             try:
@@ -245,7 +263,7 @@ class CloudDownload:
                 modified = ftp.voidcmd(f"MDTM {remote}").strip()
             except ftplib.all_errors:
                 modified = ""
-            part, offset = self._sink(f"ftp:{total}:{modified}")
+            part, offset = self._sink(f"ftp:{total}:{modified}", total=total)
             if total is not None and offset >= total and offset > 0:
                 return self._finish(part)
             mode = "ab" if offset else "wb"
@@ -274,19 +292,23 @@ class CloudDownload:
 
     def _run_sftp(self) -> JobStatus:
         remote = unquote(urlsplit(self.job.url).path)
-        client, sftp = _sftp_client(self.job.url, self.store)
+        client, sftp = _sftp_client(self.job.url, self.store, proxy=self.proxy)
         try:
             info = sftp.stat(remote)
             total = int(info.st_size or 0)
             if total:
                 self.db.update_job_total(self.job.id, total)
-            part, offset = self._sink(f"sftp:{total}:{int(info.st_mtime or 0)}")
+            part, offset = self._sink(f"sftp:{total}:{int(info.st_mtime or 0)}", total=total)
             if total and offset >= total:
                 return self._finish(part)
             with sftp.open(remote, "rb") as source, open(part, "ab" if offset else "wb") as sink:
-                source.prefetch(total) if total else None
+                # Seek before prefetching: prefetch starts at the current
+                # position, so the other way round fetched the part we already
+                # hold all over again on every resume.
                 if offset:
                     source.seek(offset)
+                if total:
+                    source.prefetch(total, max_concurrent_requests=_SFTP_REQUESTS)
                 while True:
                     self._check()
                     block = source.read(_CHUNK)
@@ -294,6 +316,8 @@ class CloudDownload:
                         break
                     sink.write(block)
                     self._advance(len(block))
+            if total and self._downloaded != total:
+                raise DownloadError("the server closed the connection early")
             return self._finish(part)
         finally:
             sftp.close()
@@ -305,7 +329,7 @@ class CloudDownload:
         parts = urlsplit(self.job.url)
         bucket = parts.netloc
         key = unquote(parts.path).lstrip("/")
-        client = _s3_client(self.job.url, self.store, insecure=self.insecure)
+        client = _s3_client(self.job.url, self.store, insecure=self.insecure, proxy=self.proxy)
         head = client.head_object(Bucket=bucket, Key=key)
         total = int(head.get("ContentLength") or 0)
         if total:
@@ -319,7 +343,8 @@ class CloudDownload:
                 str(head.get("ETag") or "").strip('"'),
                 head.get("VersionId") or "",
                 head.get("LastModified") or "",
-            )
+            ),
+            total=total,
         )
         if total and offset >= total:
             return self._finish(part)
@@ -347,7 +372,12 @@ class CloudDownload:
         http_url = _webdav_http_url(self.job.url, default_port=account.port if account else 0)
         auth = httpx.BasicAuth(user, secret) if user else None
         part, offset = self._sink()
+        known = str(self.job.options.get(_IDENTITY_OPTION) or "")
         headers = {"Range": f"bytes={offset}-"} if offset else {}
+        if offset and known and not known.startswith("W/"):
+            # "Continue only if it is still that file": a changed one comes back
+            # whole (200), which restarts cleanly below.
+            headers["If-Range"] = known
         timeout = httpx.Timeout(30.0, connect=15.0)
         with (
             # Through net.build_client, so WebDAV gets the same proxy, the same
@@ -357,6 +387,7 @@ class CloudDownload:
                 proxy=self.proxy,
                 insecure=self.insecure,
                 bypass_hosts=self.proxy_bypass,
+                user_agent=self.user_agent,
                 follow_redirects=True,
                 timeout=timeout,
             ) as client,
@@ -393,6 +424,18 @@ class CloudDownload:
                     self.job.id,
                 )
                 return self._write_webdav_body(response, part, offset=0)
+            now = _http_validator(response)
+            size = _content_range_size(response.headers.get("content-range"))
+            changed = bool(known and now and now != known) or bool(
+                offset and size and self.job.total_size and size != self.job.total_size
+            )
+            if offset and changed:
+                log.info(
+                    "webdav job %s: the file changed on the server - restarting from zero",
+                    self.job.id,
+                )
+                response.close()
+                return self._restart_webdav(part, client, http_url, auth)
             return self._write_webdav_body(response, part, offset=offset)
 
     def _restart_webdav(
@@ -409,6 +452,9 @@ class CloudDownload:
         length = response.headers.get("Content-Length")
         if length is not None and length.isdigit():
             self.db.update_job_total(self.job.id, offset + int(length))
+            diskspace.ensure_space(part.parent, int(length))
+        if not offset:
+            self._remember_identity(_http_validator(response))
         self._downloaded = offset
         with open(part, "ab" if offset else "wb") as sink:
             for block in response.iter_bytes(_CHUNK):
@@ -421,8 +467,25 @@ class CloudDownload:
 #: Job option holding "which remote object this .part belongs to".
 _IDENTITY_OPTION = "remote_identity"
 
+#: SFTP reads kept in flight (32 KB each). Unbounded, a speed limit made the
+#: whole file pile up in memory while the writes were held back.
+_SFTP_REQUESTS = 128
+
 _CONTENT_RANGE_TOTAL = re.compile(r"bytes\s+\*/(\d+)\s*$")
 _CONTENT_RANGE_SPAN = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)\s*$")
+
+
+def _http_validator(response: httpx.Response) -> str:
+    """What identifies this version of the file: its ETag, else its date."""
+    headers = response.headers
+    etag = str(headers.get("etag") or "")
+    modified = str(headers.get("last-modified") or "")
+    return modified if etag.startswith("W/") and modified else etag or modified
+
+
+def _content_range_size(header: str | None) -> int | None:
+    match = _CONTENT_RANGE_SPAN.match((header or "").strip())
+    return int(match.group(3)) if match and match.group(3) != "*" else None
 
 
 def _complete_per_content_range(header: str | None, local_size: int) -> bool:
@@ -487,8 +550,54 @@ def _tls_context(*, insecure: bool) -> ssl.SSLContext:
     return context
 
 
+class _ProxiedFTP(ftplib.FTP):
+    """FTP whose control and data connections both go through a proxy."""
+
+    proxy: str = ""
+
+    def connect(
+        self, host: str = "", port: int = 0, timeout: float = 30, source_address: Any = None
+    ) -> str:
+        self.host, self.port, self.timeout = host, port, timeout
+        self.sock = proxysocket.open_connection(self.proxy, host, port, timeout=timeout)
+        self.af = self.sock.family
+        self.file = self.sock.makefile("r", encoding=self.encoding)
+        self.welcome = self.getresp()
+        return self.welcome
+
+    def ntransfercmd(self, cmd: str, rest: int | str | None = None) -> tuple[Any, int | None]:
+        # The base class would open the data connection directly - around the
+        # proxy - and to the proxy's own address at that.
+        try:
+            _host, port = ftplib.parse229(self.sendcmd("EPSV"), (self.host, self.port))
+        except (ftplib.Error, OSError, ValueError, IndexError):
+            _host, port = ftplib.parse227(self.sendcmd("PASV"))
+        conn = proxysocket.open_connection(self.proxy, self.host, port, timeout=30)
+        try:
+            if rest is not None:
+                self.sendcmd(f"REST {rest}")
+            reply = self.sendcmd(cmd)
+            if reply[0] == "2":  # some servers send a stray 200 first
+                reply = self.getresp()
+            if reply[0] != "1":
+                raise ftplib.error_reply(reply)
+        except BaseException:
+            conn.close()
+            raise
+        return conn, ftplib.parse150(reply) if reply[:3] == "150" else None
+
+
+class _ProxiedFTPS(ftplib.FTP_TLS, _ProxiedFTP):
+    """The same with TLS: FTP_TLS wraps the sockets _ProxiedFTP opens."""
+
+
 def _connect_ftp(
-    url: str, store: CredentialStore | None, *, secure: bool, insecure: bool = False
+    url: str,
+    store: CredentialStore | None,
+    *,
+    secure: bool,
+    insecure: bool = False,
+    proxy: str | None = None,
 ) -> ftplib.FTP:
     parts = urlsplit(url)
     user, password = _creds(url, store)
@@ -498,11 +607,14 @@ def _connect_ftp(
     # GrabLine supports because users have servers that only speak it. It is
     # opt-in per URL - nothing upgrades or downgrades a scheme behind the user,
     # and ftps:// right beside it gets a verified TLS channel.
-    ftp: ftplib.FTP = (
-        ftplib.FTP_TLS(context=_tls_context(insecure=insecure))
-        if secure
-        else ftplib.FTP()  # plaintext: ftp:// is a scheme the user chose
-    )
+    ftp: ftplib.FTP
+    if secure:
+        kind = _ProxiedFTPS if proxy else ftplib.FTP_TLS
+        ftp = kind(context=_tls_context(insecure=insecure))
+    else:  # plaintext: ftp:// is a scheme the user chose
+        ftp = _ProxiedFTP() if proxy else ftplib.FTP()
+    if isinstance(ftp, _ProxiedFTP):
+        ftp.proxy = proxy or ""
     ftp.connect(parts.hostname or "", port, timeout=30)
     ftp.login(user or "anonymous", password or "anonymous@")
     if secure and isinstance(ftp, ftplib.FTP_TLS):
@@ -556,7 +668,9 @@ def _sha256_fp(key: Any) -> str:
     return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
 
 
-def _sftp_client(url: str, store: CredentialStore | None) -> tuple[Any, Any]:
+def _sftp_client(
+    url: str, store: CredentialStore | None, *, proxy: str | None = None
+) -> tuple[Any, Any]:
     import paramiko
 
     parts = urlsplit(url)
@@ -584,6 +698,8 @@ def _sftp_client(url: str, store: CredentialStore | None) -> tuple[Any, Any]:
         connect["passphrase"] = secret or None
     else:
         connect["password"] = secret or None
+    if proxy:
+        connect["sock"] = proxysocket.open_connection(proxy, parts.hostname or "", port, timeout=30)
     try:
         client.connect(**connect)
     except paramiko.BadHostKeyException as exc:
@@ -598,7 +714,13 @@ def _sftp_client(url: str, store: CredentialStore | None) -> tuple[Any, Any]:
     return client, client.open_sftp()
 
 
-def _s3_client(url: str, store: CredentialStore | None, *, insecure: bool = False) -> Any:
+def _s3_client(
+    url: str,
+    store: CredentialStore | None,
+    *,
+    insecure: bool = False,
+    proxy: str | None = None,
+) -> Any:
     import boto3
 
     parts = urlsplit(url)
@@ -616,6 +738,16 @@ def _s3_client(url: str, store: CredentialStore | None, *, insecure: bool = Fals
         # it always has. Chiefly for a self-hosted S3-compatible endpoint
         # (MinIO, Ceph) behind its own certificate.
         kwargs["verify"] = False
+    if proxy:
+        if not proxy.lower().startswith(("http://", "https://")):
+            # Refuse rather than quietly connect around the proxy.
+            raise DownloadError(
+                "S3 downloads cannot use a SOCKS proxy. Use an http:// proxy, "
+                "or let this server connect directly"
+            )
+        from botocore.config import Config
+
+        kwargs["config"] = Config(proxies={"http": proxy, "https": proxy})
     # No creds -> boto3 falls back to env/instance profile, or the bucket is
     # public. Either is a legitimate way to reach S3.
     return boto3.client("s3", **kwargs)
@@ -625,7 +757,11 @@ def _s3_client(url: str, store: CredentialStore | None, *, insecure: bool = Fals
 
 
 def list_folder(
-    url: str, store: CredentialStore | None = None, *, insecure: bool = False
+    url: str,
+    store: CredentialStore | None = None,
+    *,
+    insecure: bool = False,
+    proxy: str | None = None,
 ) -> list[RemoteFile]:
     """The files directly inside a remote folder (one level), for the
     "download this whole folder" flow. FTP, SFTP and S3 are supported.
@@ -635,11 +771,11 @@ def list_folder(
     download from that same host would succeed."""
     scheme = urlsplit(url).scheme.lower()
     if scheme in ("ftp", "ftps"):
-        return _list_ftp(url, store, secure=scheme == "ftps", insecure=insecure)
+        return _list_ftp(url, store, secure=scheme == "ftps", insecure=insecure, proxy=proxy)
     if scheme in ("sftp", "scp"):
-        return _list_sftp(url, store)
+        return _list_sftp(url, store, proxy=proxy)
     if scheme == "s3":
-        return _list_s3(url, store, insecure=insecure)
+        return _list_s3(url, store, insecure=insecure, proxy=proxy)
     raise DownloadError(f"folder download is not supported for {scheme}:// yet")
 
 
@@ -654,10 +790,21 @@ def _base(url: str) -> str:
     return root
 
 
+def _child_url(base: str, folder: str, name: str) -> str:
+    """The address of a listed file. Names are escaped: a raw ``#``, ``?`` or
+    ``%`` would be read as part of the URL's syntax and cut the name short."""
+    return f"{base}{quote(folder.rstrip('/'))}/{quote(name)}"
+
+
 def _list_ftp(
-    url: str, store: CredentialStore | None, *, secure: bool, insecure: bool = False
+    url: str,
+    store: CredentialStore | None,
+    *,
+    secure: bool,
+    insecure: bool = False,
+    proxy: str | None = None,
 ) -> list[RemoteFile]:
-    ftp = _connect_ftp(url, store, secure=secure, insecure=insecure)
+    ftp = _connect_ftp(url, store, secure=secure, insecure=insecure, proxy=proxy)
     base = _base(url)
     path = unquote(urlsplit(url).path).rstrip("/")
     files: list[RemoteFile] = []
@@ -665,26 +812,28 @@ def _list_ftp(
         for name, facts in ftp.mlsd(path or "/"):
             if facts.get("type") == "file":
                 size = int(facts["size"]) if facts.get("size", "").isdigit() else None
-                files.append(RemoteFile(f"{base}{path}/{name}", name, size))
+                files.append(RemoteFile(_child_url(base, path, name), name, size))
     except ftplib.all_errors:
         for name in ftp.nlst(path or "/"):  # older servers without MLSD
             leaf = name.rsplit("/", 1)[-1]
-            files.append(RemoteFile(f"{base}{path}/{leaf}", leaf))
+            files.append(RemoteFile(_child_url(base, path, leaf), leaf))
     finally:
         ftp.close()
     return files
 
 
-def _list_sftp(url: str, store: CredentialStore | None) -> list[RemoteFile]:
+def _list_sftp(
+    url: str, store: CredentialStore | None, *, proxy: str | None = None
+) -> list[RemoteFile]:
     import stat as stat_module
 
-    client, sftp = _sftp_client(url, store)
+    client, sftp = _sftp_client(url, store, proxy=proxy)
     base = _base(url)
     path = unquote(urlsplit(url).path).rstrip("/") or "/"
     try:
         files = [
             RemoteFile(
-                f"{base}{path.rstrip('/')}/{entry.filename}",
+                _child_url(base, path, entry.filename),
                 entry.filename,
                 int(entry.st_size or 0),
             )
@@ -698,12 +847,16 @@ def _list_sftp(url: str, store: CredentialStore | None) -> list[RemoteFile]:
 
 
 def _list_s3(
-    url: str, store: CredentialStore | None, *, insecure: bool = False
+    url: str,
+    store: CredentialStore | None,
+    *,
+    insecure: bool = False,
+    proxy: str | None = None,
 ) -> list[RemoteFile]:
     parts = urlsplit(url)
     bucket = parts.netloc
     prefix = unquote(parts.path).lstrip("/")
-    client = _s3_client(url, store, insecure=insecure)
+    client = _s3_client(url, store, insecure=insecure, proxy=proxy)
     files: list[RemoteFile] = []
     continuation: dict[str, str] = {}
     while True:
@@ -713,7 +866,7 @@ def _list_s3(
             if key.endswith("/"):
                 continue
             files.append(
-                RemoteFile(f"s3://{bucket}/{key}", key.rsplit("/", 1)[-1], int(obj["Size"]))
+                RemoteFile(f"s3://{bucket}/{quote(key)}", key.rsplit("/", 1)[-1], int(obj["Size"]))
             )
         token = result.get("NextContinuationToken")
         if not result.get("IsTruncated") or not token:

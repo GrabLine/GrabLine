@@ -178,8 +178,9 @@ def test_the_add_download_dialog_returns_the_selected_queue(db: Database):
         first = manager.create_queue("Queue 1")
         second = manager.create_queue("Queue 2")
         choices = queue_choices(manager)
-        assert [name for _id, name in choices][1:] == ["Queue 1", "Queue 2"]
-        assert choices[0][0] is None  # Default first
+        assert [name for _id, name in choices][2:] == ["Queue 1", "Queue 2"]
+        # Automatic first: the default queue and category queues from Settings.
+        assert [queue_id for queue_id, _name in choices][:2] == [AUTO_QUEUE, None]
 
         dialog = AddDownloadDialog(
             "http://x.test/a.bin",
@@ -188,12 +189,12 @@ def test_the_add_download_dialog_returns_the_selected_queue(db: Database):
             download_dir="/tmp",
             queues=choices,
         )
-        assert dialog.chosen_queue() is None  # defaults to Default
+        assert dialog.chosen_queue() == AUTO_QUEUE
         assert dialog.ignore_certificate_errors() is False
 
-        dialog._queue.setCurrentIndex(2)
+        dialog._queue.setCurrentIndex(3)
         assert dialog.chosen_queue() == second.id
-        dialog._queue.setCurrentIndex(1)
+        dialog._queue.setCurrentIndex(2)
         assert dialog.chosen_queue() == first.id
         dialog._insecure.setChecked(True)
         assert dialog.ignore_certificate_errors() is True
@@ -1016,7 +1017,7 @@ def test_the_torrent_dialog_offers_and_returns_a_queue(db: Database, tmp_path: P
     try:
         queue = manager.create_queue("Torrents")
         dialog = AddTorrentDialog("ubuntu.iso", None, tmp_path, queues=queue_choices(manager))
-        assert dialog.chosen_queue() is None  # Default until chosen
+        assert dialog.chosen_queue() == AUTO_QUEUE  # until chosen
         dialog._queue.setCurrentIndex(dialog._queue.findData(queue.id))
         assert dialog.chosen_queue() == queue.id
 

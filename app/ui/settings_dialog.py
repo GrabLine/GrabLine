@@ -8,6 +8,8 @@ every field and is shared by both paths.
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTime, QUrl, Signal
@@ -48,9 +50,16 @@ from app.core import i18n, launcher, paths
 from app.core.errors import DownloadError
 from app.core.ffmpeg import ensure_ffmpeg, find_ffmpeg
 from app.core.i18n import N_, t
-from app.core.settings import MAX_CONNECTIONS, SESSION_BROWSERS, Settings
+from app.core.settings import (
+    MAX_CONNECTIONS,
+    SESSION_BROWSERS,
+    Settings,
+    importable,
+    sanitized_export,
+)
 from app.ui import chrome, components, design, guard, theme, threads
 from app.ui.format import human_bytes
+from app.ui.work_threads import FileOpThread
 
 _PROJECT_URL = "https://github.com/GrabLine/GrabLine"
 _SUPPORT_URL = "https://ko-fi.com/zain021xd"
@@ -314,8 +323,8 @@ class _ShortcutsPage(QWidget):
         for sequence, ids in clashes.items():
             keys = QKeySequence(sequence).toString(QKeySequence.SequenceFormat.NativeText)
             names = ", ".join(t(BY_ID[i].label) for i in ids if i in BY_ID)
-            parts.append(f"{keys} is bound to {names}")
-        self._warning.setText("Conflict: " + "; ".join(parts))
+            parts.append(t("{keys} is used for {names}", keys=keys, names=names))
+        self._warning.setText(t("Conflict: {details}", details="; ".join(parts)))
 
     def _open_cheatsheet(self) -> None:
         from app.ui.shortcuts_dialog import ShortcutsDialog
@@ -345,6 +354,8 @@ class _FfmpegInstaller(QThread):
 class SettingsDialog(chrome.Dialog):
     #: Emitted after "Reset all settings" so the window reloads what it caches.
     settings_reset = Signal()
+    #: A field was changed (by the user or by reloading the stored values).
+    edited = Signal()
 
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -457,7 +468,7 @@ class SettingsDialog(chrome.Dialog):
         self.retry_check = QCheckBox(t("Auto-retry failed downloads, up to"))
         self.retry_spin = QSpinBox()
         self.retry_spin.setRange(0, 99)
-        self.retry_spin.setSuffix(" times")
+        self.retry_spin.setSuffix(" " + t("times"))
         self.retry_spin.setSpecialValueText(t("Forever"))
         retry_row.addWidget(self.retry_check)
         retry_row.addWidget(self.retry_spin)
@@ -655,7 +666,7 @@ class SettingsDialog(chrome.Dialog):
         torrent_form.addRow(t("RSS feeds:"), self.rss_edit)
         self.rss_interval_spin = QSpinBox()
         self.rss_interval_spin.setRange(5, 1440)
-        self.rss_interval_spin.setSuffix(" min")
+        self.rss_interval_spin.setSuffix(" " + t("min"))
         torrent_form.addRow(t("Check feeds every:"), self.rss_interval_spin)
         self.encryption_combo = QComboBox()
         for label, value in (
@@ -667,7 +678,7 @@ class SettingsDialog(chrome.Dialog):
         torrent_form.addRow(t("Encryption:"), self.encryption_combo)
         self.seed_minutes_spin = QSpinBox()
         self.seed_minutes_spin.setRange(0, 100_000)
-        self.seed_minutes_spin.setSuffix(" min")
+        self.seed_minutes_spin.setSuffix(" " + t("min"))
         self.seed_minutes_spin.setSpecialValueText(t("No time limit"))
         torrent_form.addRow(t("Seeding time limit:"), self.seed_minutes_spin)
         self.trackers_default_edit = QPlainTextEdit()
@@ -774,7 +785,10 @@ class SettingsDialog(chrome.Dialog):
         # ---- File Management ---------------------------------------------------
         files_form = self._add_form_tab(tabs, t("File Management"))
         self.favorites_edit = QPlainTextEdit()
-        self.favorites_edit.setPlaceholderText(t("one folder per line, e.g. /home/me/Movies"))
+        folder_example = r"D:\Movies" if sys.platform == "win32" else "/home/me/Movies"
+        self.favorites_edit.setPlaceholderText(
+            t("one folder per line, e.g. {example}", example=folder_example)
+        )
         self.favorites_edit.setFixedHeight(72)
         files_form.addRow(t("Favorite folders:"), self.favorites_edit)
         self.rename_edit = QPlainTextEdit()
@@ -795,9 +809,6 @@ class SettingsDialog(chrome.Dialog):
         # ---- Queue Manager -----------------------------------------------------
         queue_form = self._add_form_tab(tabs, t("Queue Manager"))
         self.default_queue_combo = QComboBox()
-        self.default_queue_combo.addItem(t("(the global default)"), 0)
-        for queue_row in settings.db.list_queues():
-            self.default_queue_combo.addItem(queue_row.name, queue_row.id)
         queue_form.addRow(t("Default queue:"), self.default_queue_combo)
         queue_form.addRow(
             _note(
@@ -1054,7 +1065,7 @@ class SettingsDialog(chrome.Dialog):
         stats_form.addRow(self.stats_enabled_check)
         self.retention_spin = QSpinBox()
         self.retention_spin.setRange(0, 3650)
-        self.retention_spin.setSuffix(" days")
+        self.retention_spin.setSuffix(" " + t("days"))
         self.retention_spin.setSpecialValueText(t("Keep forever"))
         stats_form.addRow(t("Keep daily data for:"), self.retention_spin)
         self.refresh_spin = QSpinBox()
@@ -1063,14 +1074,13 @@ class SettingsDialog(chrome.Dialog):
         self.refresh_spin.setSuffix(" ms")
         stats_form.addRow(t("Dashboard refresh:"), self.refresh_spin)
         stats_layout.addLayout(stats_form)
-        clear_row = QHBoxLayout()
+        clear_row = _FlowLayout()
         clear_stats = QPushButton(t("Clear statistics…"))
         clear_stats.clicked.connect(self._clear_stats)
         export_stats = QPushButton(t("Export CSV…"))
         export_stats.clicked.connect(self._export_stats)
         clear_row.addWidget(clear_stats)
         clear_row.addWidget(export_stats)
-        clear_row.addStretch(1)
         stats_layout.addLayout(clear_row)
         stats_layout.addStretch(1)
         tabs.addTab(stats_tab, t("Statistics"))
@@ -1112,7 +1122,12 @@ class SettingsDialog(chrome.Dialog):
         # ---- Advanced ----------------------------------------------------------
         advanced_form = self._add_form_tab(tabs, t("Advanced"))
         self.script_edit = QLineEdit()
-        self.script_edit.setPlaceholderText(t("e.g. /usr/bin/my-script --scan"))
+        command_example = (
+            r'"C:\Tools\scan.exe" --quiet'
+            if sys.platform == "win32"
+            else "/usr/bin/my-script --scan"
+        )
+        self.script_edit.setPlaceholderText(t("e.g. {example}", example=command_example))
         advanced_form.addRow(t("Run command:"), self.script_edit)
         self.ffmpeg_override_edit = QLineEdit()
         self.ffmpeg_override_edit.setPlaceholderText(t("blank = found automatically"))
@@ -1129,7 +1144,7 @@ class SettingsDialog(chrome.Dialog):
         advanced_form.addRow(t("Logging level:"), self.log_combo)
         self.logfile_check = QCheckBox(t("Also write the log to grabline.log in the data folder"))
         advanced_form.addRow(self.logfile_check)
-        io_row = QHBoxLayout()
+        io_row = _FlowLayout()
         export_btn = QPushButton(t("Export settings…"))
         export_btn.clicked.connect(self._export_settings)
         import_btn = QPushButton(t("Import settings…"))
@@ -1139,21 +1154,20 @@ class SettingsDialog(chrome.Dialog):
         io_row.addWidget(export_btn)
         io_row.addWidget(import_btn)
         io_row.addWidget(reset_btn)
-        io_row.addStretch(1)
         advanced_form.addRow(t("Backup:"), io_row)
-        db_row = QHBoxLayout()
+        db_row = _FlowLayout()
         vacuum_btn = QPushButton(t("Compact database"))
         vacuum_btn.clicked.connect(self._vacuum_db)
         integrity_btn = QPushButton(t("Check database"))
         integrity_btn.clicked.connect(self._check_db)
         db_row.addWidget(vacuum_btn)
         db_row.addWidget(integrity_btn)
-        db_row.addStretch(1)
+        self._db_buttons = (vacuum_btn, integrity_btn)
         advanced_form.addRow(t("Maintenance:"), db_row)
         advanced_form.addRow(
             _note(
-                "There's no remote-control port and no bundled yt-dlp binary. Logging changes "
-                "apply on the next launch."
+                "GrabLine opens a port only for paired phones and PCs, on your own network "
+                "(see Phones and PCs). Logging changes apply on the next launch."
             )
         )
 
@@ -1228,7 +1242,9 @@ class SettingsDialog(chrome.Dialog):
 
         tabs.addTab(about_tab, t("About"))
 
+        self._stored: dict[str, object] = {}
         self._load_values()
+        self._watch_edits()
 
         # Enum-ish fields hug a sane width instead of stretching form-wide.
         components.cap_field_widths(self)
@@ -1270,8 +1286,12 @@ class SettingsDialog(chrome.Dialog):
 
         runtime = jsruntime.detect_js_runtime()
         if runtime is not None:
-            return f"JavaScript runtime (for YouTube): {runtime[0]} at {runtime[1]}."
-        return (
+            return t(
+                "JavaScript runtime (for YouTube): {name} at {path}.",
+                name=runtime[0],
+                path=runtime[1],
+            )
+        return t(
             "JavaScript runtime (for YouTube): none found. Deno (~40 MB, "
             "verified) is installed automatically on the first YouTube download."
         )
@@ -1315,10 +1335,14 @@ class SettingsDialog(chrome.Dialog):
             return
         import csv
 
-        with open(path, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["day", "category", "host", "bytes", "files"])
-            writer.writerows(self.settings.db.stats_rows())
+        try:
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["day", "category", "host", "bytes", "files"])
+                writer.writerows(self.settings.db.stats_rows())
+        except OSError as exc:
+            self._export_failed(exc)
+            return
         QMessageBox.information(self, "GrabLine", t("Statistics exported to {path}", path=path))
 
     def _export_settings(self) -> None:
@@ -1329,20 +1353,26 @@ class SettingsDialog(chrome.Dialog):
             return
         import json as _json
 
-        from app.core.settings import sanitized_export
-
-        # Never export secrets in plain text: API keys dropped, proxy creds redacted.
         payload = sanitized_export(self.settings.db.all_settings())
-        with open(path, "w", encoding="utf-8") as handle:
-            _json.dump(payload, handle, indent=2, sort_keys=True)
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                _json.dump(payload, handle, indent=2, sort_keys=True)
+        except OSError as exc:
+            self._export_failed(exc)
+            return
         QMessageBox.information(
             self,
             "GrabLine",
             t(
-                "Settings exported to {path}\n(API keys and proxy credentials are not included.)",
+                "Settings exported to {path}\n(Not included: API keys, passwords, logins, the "
+                "script to run, the FFmpeg path and the certificate setting. Private feed and "
+                "tracker addresses are included, so share this file with care.)",
                 path=path,
             ),
         )
+
+    def _export_failed(self, exc: OSError) -> None:
+        QMessageBox.warning(self, "GrabLine", t("Could not save the file: {exc}", exc=exc))
 
     def _import_settings(self) -> None:
         path, _f = QFileDialog.getOpenFileName(
@@ -1356,8 +1386,11 @@ class SettingsDialog(chrome.Dialog):
             with open(path, encoding="utf-8") as handle:
                 payload = _json.load(handle)
             if not isinstance(payload, dict):
-                raise ValueError("not a settings export")
-            self.settings.db.import_settings({str(k): str(v) for k, v in payload.items()})
+                raise ValueError(t("this is not a GrabLine settings file"))
+            values = importable(payload, self.settings.proxy)
+            if not values:
+                raise ValueError(t("this is not a GrabLine settings file"))
+            self.settings.db.import_settings(values)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "GrabLine", t("Could not import: {exc}", exc=exc))
             return
@@ -1382,18 +1415,42 @@ class SettingsDialog(chrome.Dialog):
             theme.apply_theme(app, self.settings.theme, self.settings.accent_color)
         self.settings_reset.emit()
 
+    def _run_db_task(self, work: Callable[[], object], finished: Callable[[object], None]) -> None:
+        """Database upkeep off the UI thread: a long history takes seconds."""
+        for button in self._db_buttons:
+            button.setEnabled(False)
+
+        def done(result: object, error: object) -> None:
+            for button in self._db_buttons:
+                button.setEnabled(True)
+            if error is not None:
+                QMessageBox.warning(
+                    self, "GrabLine", t("Database check reported:\n{verdict}", verdict=error)
+                )
+            else:
+                finished(result)
+
+        thread = FileOpThread(work)
+        thread.done.connect(done)
+        threads.retain(thread)
+        thread.start()
+
     def _vacuum_db(self) -> None:
-        self.settings.db.vacuum()
-        QMessageBox.information(self, "GrabLine", t("Database compacted."))
+        def report(_result: object) -> None:
+            QMessageBox.information(self, "GrabLine", t("Database compacted."))
+
+        self._run_db_task(self.settings.db.vacuum, report)
 
     def _check_db(self) -> None:
-        verdict = self.settings.db.integrity_check()
-        if verdict == "ok":
-            QMessageBox.information(self, "GrabLine", t("Database check: OK."))
-        else:
-            QMessageBox.warning(
-                self, "GrabLine", t("Database check reported:\n{verdict}", verdict=verdict)
-            )
+        def report(verdict: object) -> None:
+            if verdict == "ok":
+                QMessageBox.information(self, "GrabLine", t("Database check: OK."))
+            else:
+                QMessageBox.warning(
+                    self, "GrabLine", t("Database check reported:\n{verdict}", verdict=verdict)
+                )
+
+        self._run_db_task(self.settings.db.integrity_check, report)
 
     def _copy_diagnostics(self) -> None:
         import platform
@@ -1681,7 +1738,8 @@ class SettingsDialog(chrome.Dialog):
         )
         self.default_tags_edit.setText(s.default_tags)
 
-        # Queue manager.
+        # Queue manager. Queues come and go on the Queue page meanwhile.
+        self._fill_queue_combo()
         self.default_queue_combo.setCurrentIndex(
             max(0, self.default_queue_combo.findData(s.default_queue_id))
         )
@@ -1755,6 +1813,151 @@ class SettingsDialog(chrome.Dialog):
         self.log_combo.setCurrentIndex(max(0, self.log_combo.findData(s.log_level)))
         self.logfile_check.setChecked(s.log_to_file)
         self._shortcuts_page.reload()
+        self._stored = self._collect()
+
+    def _fill_queue_combo(self) -> None:
+        self.default_queue_combo.clear()
+        self.default_queue_combo.addItem(t("(the global default)"), 0)
+        for queue in self.settings.db.list_queues():
+            self.default_queue_combo.addItem(queue.name, queue.id)
+
+    def has_changes(self) -> bool:
+        """Is anything on the page different from what was last loaded or saved?"""
+        return self._collect() != self._stored
+
+    def reload(self) -> None:
+        """Show the stored values again, dropping any edits."""
+        self._load_values()
+
+    def _watch_edits(self) -> None:
+        """Announce every edit through ``edited``, whatever the field's type."""
+        for kind, signal in (
+            (QCheckBox, "toggled"),
+            (QComboBox, "currentIndexChanged"),
+            (QSpinBox, "valueChanged"),
+            (QDoubleSpinBox, "valueChanged"),
+            (QLineEdit, "textChanged"),
+            (QPlainTextEdit, "textChanged"),
+            (QTimeEdit, "timeChanged"),
+            (QKeySequenceEdit, "keySequenceChanged"),
+        ):
+            for field in self.findChildren(kind):
+                getattr(field, signal).connect(lambda *_a: self.edited.emit())
+
+    def _collect(self) -> dict[str, object]:
+        """Every field's value, under the name of the setting it belongs to."""
+        return {
+            "language": str(self.language_combo.currentData()),
+            "download_dir": self.folder_edit.text().strip() or str(self.settings.download_dir),
+            "categories_enabled": self.categories_check.isChecked(),
+            "clipboard_watcher": self.clipboard_check.isChecked(),
+            "session_browser": self.browser_combo.currentData(),
+            "max_concurrent": self.concurrent_spin.value(),
+            "connections": self.connections_spin.value(),
+            "speed_limit_kbps": self.speed_spin.value(),
+            "fair_speed": self.fair_speed_check.isChecked(),
+            "speed_schedule_enabled": self.schedule_check.isChecked(),
+            "speed_full_from": self.full_from.time().toString("HH:mm"),
+            "speed_full_to": self.full_to.time().toString("HH:mm"),
+            "download_schedule_enabled": self.download_schedule_check.isChecked(),
+            "download_start": self.download_start.time().toString("HH:mm"),
+            "download_stop": self.download_stop.time().toString("HH:mm"),
+            "check_updates": self.updates_check.isChecked(),
+            "auto_retry": self.retry_check.isChecked(),
+            "auto_retry_max": self.retry_spin.value(),
+            "download_days": [
+                index for index, check in enumerate(self.day_checks) if check.isChecked()
+            ],
+            "pause_on_battery": self.battery_check.isChecked(),
+            "wait_for_network": self.network_check.isChecked(),
+            "sound_on_complete": self.sound_check.isChecked(),
+            "sound_file": self.sound_file_edit.text(),
+            "script_on_complete": self.script_edit.text(),
+            "theme": self.theme_combo.currentData(),
+            "proxy": self.proxy_edit.text().strip() or None,
+            "auto_throttle": self.auto_throttle_check.isChecked(),
+            "auto_throttle_kbps": self.throttle_limit_spin.value(),
+            "auto_throttle_threshold_kbps": self.throttle_threshold_spin.value(),
+            "host_limits": _parse_host_limits(self.host_limits_edit.toPlainText()),
+            "notify_on_complete": self.notify_check.isChecked(),
+            "auto_open_folder": self.open_folder_check.isChecked(),
+            "auto_extract": self.extract_check.isChecked(),
+            "scan_before_extract": self.scan_check.isChecked(),
+            "scan_downloads": self.scan_downloads_check.isChecked(),
+            "enforce_https": self.enforce_https_check.isChecked(),
+            "insecure_ssl": self.insecure_ssl_check.isChecked(),
+            "virustotal_key": self.virustotal_edit.text(),
+            "safebrowsing_key": self.safebrowsing_edit.text(),
+            "archive_passwords": self.passwords_edit.toPlainText().splitlines(),
+            "favorite_folders": self.favorites_edit.toPlainText().splitlines(),
+            "rename_rules": _parse_rename_rules(self.rename_edit.toPlainText()),
+            "playlist_batch_cap": self.playlist_cap_spin.value(),
+            "video_hq_first": self.hq_first_check.isChecked(),
+            "confirm_video_quality": self.confirm_video_quality_check.isChecked(),
+            "start_minimized": self.start_min_check.isChecked(),
+            "minimize_to_tray": self.tray_min_check.isChecked(),
+            "close_to_tray": self.tray_close_check.isChecked(),
+            "confirm_exit_active": self.confirm_exit_check.isChecked(),
+            "confirm_downloads": self.confirm_downloads_check.isChecked(),
+            "auto_start_downloads": bool(self.new_dl_combo.currentData()),
+            "ask_save_dir": self.ask_save_check.isChecked(),
+            "min_free_mb": self.free_mb_spin.value(),
+            "video_default_quality": self.default_quality_combo.currentText(),
+            "audio_bitrate": self.bitrate_combo.currentData(),
+            "cookies_file": self.cookies_edit.text(),
+            "torrent_encryption": self.encryption_combo.currentData(),
+            "torrent_seed_minutes": self.seed_minutes_spin.value(),
+            "torrent_trackers": self.trackers_default_edit.toPlainText().splitlines(),
+            "torrent_watch_dir": self.watch_dir_edit.text().strip() or None,
+            "torrent_watch_dest": self.watch_dest_edit.text().strip() or None,
+            "torrent_watch_subfolders": self.watch_subfolder_check.isChecked(),
+            "torrent_watch_interval_seconds": self.watch_interval_spin.value(),
+            # Enabling without a folder would poll nothing every few seconds, so
+            # the flag follows the folder: no folder, no watcher.
+            "torrent_watch_enabled": self.watch_check.isChecked()
+            and bool(self.watch_dir_edit.text().strip()),
+            "extract_to_subfolder": self.extract_subfolder_check.isChecked(),
+            "delete_archive_after_extract": self.delete_archive_check.isChecked(),
+            "default_tags": self.default_tags_edit.text(),
+            "default_queue_id": int(self.default_queue_combo.currentData() or 0),
+            "battery_min_percent": self.battery_pct_spin.value(),
+            "proxy_bypass": [h for h in self.bypass_edit.text().split(",") if h.strip()],
+            "user_agent": self.ua_edit.text(),
+            "scanner_pref": self.scanner_combo.currentData(),
+            "scan_extensions": self.scan_ext_edit.text(),
+            "notify_on_failed": self.notify_failed_check.isChecked(),
+            "notify_queue_done": self.notify_queue_check.isChecked(),
+            "toast_seconds": self.toast_spin.value(),
+            "quiet_enabled": self.quiet_check.isChecked(),
+            "quiet_from": self.quiet_from_edit.time().toString("HH:mm"),
+            "quiet_to": self.quiet_to_edit.time().toString("HH:mm"),
+            "stats_enabled": self.stats_enabled_check.isChecked(),
+            "stats_retention_days": self.retention_spin.value(),
+            "dashboard_refresh_ms": self.refresh_spin.value(),
+            "accent_color": self.accent_combo.currentData(),
+            "ui_density": self.density_combo.currentData(),
+            "hidden_columns": [
+                key for key, check in self.column_checks.items() if not check.isChecked()
+            ],
+            "log_level": self.log_combo.currentData(),
+            "log_to_file": self.logfile_check.isChecked(),
+            "ffmpeg_path": self.ffmpeg_override_edit.text().strip() or None,
+            "torrent_port": self.torrent_port_spin.value(),
+            "torrent_dht": self.dht_check.isChecked(),
+            "torrent_upnp": self.upnp_check.isChecked(),
+            "torrent_natpmp": self.natpmp_check.isChecked(),
+            "torrent_seed": self.seed_check.isChecked(),
+            "torrent_ratio_limit": self.ratio_spin.value(),
+            "torrent_upload_kbps": self.upload_spin.value(),
+            "torrent_sequential": self.sequential_check.isChecked(),
+            "torrent_dir": self.torrent_dir_edit.text().strip() or None,
+            "torrent_search_url": self.search_url_edit.text(),
+            "rss_feeds": self.rss_edit.toPlainText().splitlines(),
+            "rss_interval_minutes": self.rss_interval_spin.value(),
+            "after_queue_action": self.after_combo.currentData(),
+            "shortcuts": self._shortcuts_page.overrides(),
+            "autostart": self.autostart_check.isChecked(),
+        }
 
     def _save(self) -> None:
         if self.apply():
@@ -1769,126 +1972,25 @@ class SettingsDialog(chrome.Dialog):
         if proxy_error is not None:
             QMessageBox.warning(self, "GrabLine", proxy_error)
             return False
-        language = str(self.language_combo.currentData())
-        language_changed = language != i18n.current_language()
-        self.settings.language = language
-        self.settings.download_dir = self.folder_edit.text().strip() or str(
-            self.settings.download_dir
-        )
-        self.settings.categories_enabled = self.categories_check.isChecked()
-        self.settings.clipboard_watcher = self.clipboard_check.isChecked()
-        self.settings.session_browser = self.browser_combo.currentData()
-        self.settings.max_concurrent = self.concurrent_spin.value()
-        self.settings.connections = self.connections_spin.value()
-        self.settings.speed_limit_kbps = self.speed_spin.value()
-        self.settings.fair_speed = self.fair_speed_check.isChecked()
-        self.settings.speed_schedule_enabled = self.schedule_check.isChecked()
-        self.settings.speed_full_from = self.full_from.time().toString("HH:mm")
-        self.settings.speed_full_to = self.full_to.time().toString("HH:mm")
-        self.settings.download_schedule_enabled = self.download_schedule_check.isChecked()
-        self.settings.download_start = self.download_start.time().toString("HH:mm")
-        self.settings.download_stop = self.download_stop.time().toString("HH:mm")
-        self.settings.check_updates = self.updates_check.isChecked()
-        self.settings.auto_retry = self.retry_check.isChecked()
-        self.settings.auto_retry_max = self.retry_spin.value()
-        self.settings.download_days = [
-            index for index, check in enumerate(self.day_checks) if check.isChecked()
-        ]
-        self.settings.pause_on_battery = self.battery_check.isChecked()
-        self.settings.wait_for_network = self.network_check.isChecked()
-        self.settings.sound_on_complete = self.sound_check.isChecked()
-        self.settings.sound_file = self.sound_file_edit.text()
-        self.settings.script_on_complete = self.script_edit.text()
-        self.settings.theme = self.theme_combo.currentData()
-        self.settings.proxy = self.proxy_edit.text().strip() or None
-        self.settings.auto_throttle = self.auto_throttle_check.isChecked()
-        self.settings.auto_throttle_kbps = self.throttle_limit_spin.value()
-        self.settings.auto_throttle_threshold_kbps = self.throttle_threshold_spin.value()
-        self.settings.host_limits = _parse_host_limits(self.host_limits_edit.toPlainText())
-        self.settings.notify_on_complete = self.notify_check.isChecked()
-        self.settings.auto_open_folder = self.open_folder_check.isChecked()
-        self.settings.auto_extract = self.extract_check.isChecked()
-        self.settings.scan_before_extract = self.scan_check.isChecked()
-        self.settings.scan_downloads = self.scan_downloads_check.isChecked()
-        self.settings.enforce_https = self.enforce_https_check.isChecked()
-        self.settings.insecure_ssl = self.insecure_ssl_check.isChecked()
-        self.settings.virustotal_key = self.virustotal_edit.text()
-        self.settings.safebrowsing_key = self.safebrowsing_edit.text()
-        self.settings.archive_passwords = self.passwords_edit.toPlainText().splitlines()
-        self.settings.favorite_folders = self.favorites_edit.toPlainText().splitlines()
-        self.settings.rename_rules = _parse_rename_rules(self.rename_edit.toPlainText())
-        self.settings.playlist_batch_cap = self.playlist_cap_spin.value()
-        self.settings.video_hq_first = self.hq_first_check.isChecked()
-        self.settings.confirm_video_quality = self.confirm_video_quality_check.isChecked()
-        self.settings.start_minimized = self.start_min_check.isChecked()
-        self.settings.minimize_to_tray = self.tray_min_check.isChecked()
-        self.settings.close_to_tray = self.tray_close_check.isChecked()
-        self.settings.confirm_exit_active = self.confirm_exit_check.isChecked()
-        self.settings.confirm_downloads = self.confirm_downloads_check.isChecked()
-        self.settings.auto_start_downloads = bool(self.new_dl_combo.currentData())
-        self.settings.ask_save_dir = self.ask_save_check.isChecked()
-        self.settings.min_free_mb = self.free_mb_spin.value()
-        self.settings.video_default_quality = self.default_quality_combo.currentText()
-        self.settings.audio_bitrate = self.bitrate_combo.currentData()
-        self.settings.cookies_file = self.cookies_edit.text()
-        self.settings.torrent_encryption = self.encryption_combo.currentData()
-        self.settings.torrent_seed_minutes = self.seed_minutes_spin.value()
-        self.settings.torrent_trackers = self.trackers_default_edit.toPlainText().splitlines()
-        self.settings.torrent_watch_dir = self.watch_dir_edit.text().strip() or None
-        self.settings.torrent_watch_dest = self.watch_dest_edit.text().strip() or None
-        self.settings.torrent_watch_subfolders = self.watch_subfolder_check.isChecked()
-        self.settings.torrent_watch_interval_seconds = self.watch_interval_spin.value()
-        # Enabling without a folder would poll nothing every few seconds, so
-        # the flag follows the folder: no folder, no watcher.
-        self.settings.torrent_watch_enabled = self.watch_check.isChecked() and bool(
-            self.watch_dir_edit.text().strip()
-        )
-        self.settings.extract_to_subfolder = self.extract_subfolder_check.isChecked()
-        self.settings.delete_archive_after_extract = self.delete_archive_check.isChecked()
-        self.settings.default_tags = self.default_tags_edit.text()
-        self.settings.default_queue_id = int(self.default_queue_combo.currentData() or 0)
-        self.settings.battery_min_percent = self.battery_pct_spin.value()
-        self.settings.proxy_bypass = [h for h in self.bypass_edit.text().split(",") if h.strip()]
-        self.settings.user_agent = self.ua_edit.text()
-        self.settings.scanner_pref = self.scanner_combo.currentData()
-        self.settings.scan_extensions = self.scan_ext_edit.text()
-        self.settings.notify_on_failed = self.notify_failed_check.isChecked()
-        self.settings.notify_queue_done = self.notify_queue_check.isChecked()
-        self.settings.toast_seconds = self.toast_spin.value()
-        self.settings.quiet_enabled = self.quiet_check.isChecked()
-        self.settings.quiet_from = self.quiet_from_edit.time().toString("HH:mm")
-        self.settings.quiet_to = self.quiet_to_edit.time().toString("HH:mm")
-        self.settings.stats_enabled = self.stats_enabled_check.isChecked()
-        self.settings.stats_retention_days = self.retention_spin.value()
-        self.settings.dashboard_refresh_ms = self.refresh_spin.value()
-        self.settings.accent_color = self.accent_combo.currentData()
-        self.settings.ui_density = self.density_combo.currentData()
-        self.settings.hidden_columns = [
-            key for key, check in self.column_checks.items() if not check.isChecked()
-        ]
-        self.settings.log_level = self.log_combo.currentData()
-        self.settings.log_to_file = self.logfile_check.isChecked()
-        self.settings.ffmpeg_path = self.ffmpeg_override_edit.text().strip() or None
-        self.settings.torrent_port = self.torrent_port_spin.value()
-        self.settings.torrent_dht = self.dht_check.isChecked()
-        self.settings.torrent_upnp = self.upnp_check.isChecked()
-        self.settings.torrent_natpmp = self.natpmp_check.isChecked()
-        self.settings.torrent_seed = self.seed_check.isChecked()
-        self.settings.torrent_ratio_limit = self.ratio_spin.value()
-        self.settings.torrent_upload_kbps = self.upload_spin.value()
-        self.settings.torrent_sequential = self.sequential_check.isChecked()
-        self.settings.torrent_dir = self.torrent_dir_edit.text().strip() or None
-        self.settings.torrent_search_url = self.search_url_edit.text()
-        self.settings.rss_feeds = self.rss_edit.toPlainText().splitlines()
-        self.settings.rss_interval_minutes = self.rss_interval_spin.value()
-        self.settings.after_queue_action = self.after_combo.currentData()
-        self.settings.shortcuts = self._shortcuts_page.overrides()
-        try:
-            # The autostart file/registry entry IS the setting - no DB copy
-            # that could drift from what the OS will actually do at login.
-            launcher.set_autostart(self.autostart_check.isChecked())
-        except OSError as exc:
-            QMessageBox.warning(self, "GrabLine", t("Could not update autostart: {exc}", exc=exc))
+        values = self._collect()
+        # Only what was changed here: a setting changed elsewhere since the page
+        # was opened (the theme button, the tray, a paired phone) must not be
+        # put back by saving something unrelated.
+        changed = {k: v for k, v in values.items() if v != self._stored.get(k)}
+        self._stored = values
+        autostart = changed.pop("autostart", None)
+        for name, value in changed.items():
+            setattr(self.settings, name, value)
+        language_changed = "language" in changed
+        if autostart is not None:
+            try:
+                # The autostart file/registry entry IS the setting - no DB copy
+                # that could drift from what the OS will actually do at login.
+                launcher.set_autostart(bool(autostart))
+            except OSError as exc:
+                QMessageBox.warning(
+                    self, "GrabLine", t("Could not update autostart: {exc}", exc=exc)
+                )
         if language_changed:
             # Offer an immediate restart so the new catalog + layout direction
             # apply; "Later" keeps the current UI until the next launch.

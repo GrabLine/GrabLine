@@ -683,9 +683,9 @@ function saveTakeovers() {
   void api.storage.session.set({ pendingTakeovers: [...pendingTakeovers.entries()] });
 }
 
-function scheduleTakeoverPoll() {
+function scheduleTakeoverPoll(delay = 2000) {
   if (takeoverTimer == null && pendingTakeovers.size) {
-    takeoverTimer = setTimeout(() => { void pollTakeovers(); }, 2000);
+    takeoverTimer = setTimeout(() => { void pollTakeovers(); }, delay);
   }
 }
 
@@ -717,26 +717,44 @@ async function pollTakeovers() {
   takeoverTimer = null;
   if (takeoverPolling || !pendingTakeovers.size) return;
   takeoverPolling = true;
+  let away = false; // GrabLine is closed: look less often until it is back
   try {
     const urls = [...new Set([...pendingTakeovers.values()].map((info) => info.url))];
     const reply = await api.runtime.sendNativeMessage(HOST_NAME, { type: "status", urls });
     const jobs = new Map((reply?.jobs ?? []).map((job) => [job.url, job]));
     for (const [id, info] of pendingTakeovers) {
       const job = jobs.get(info.url);
-      const newJob = job && job.id > info.previousJobId;
-      if (!reply?.appRunning || (!newJob && Date.now() - info.startedAt > 90_000) ||
-          (newJob && ["failed", "cancelled"].includes(job.status))) {
+      const newJob = Boolean(job) && job.id > info.previousJobId;
+      if (newJob && !info.accepted) {
+        info.accepted = true;
+        saveTakeovers();
+      }
+      if (newJob && job.status === "failed") {
         await finishTakeover(id, false);
-      } else if (newJob && job.status === "completed") {
+      } else if (newJob ? ["completed", "cancelled"].includes(job.status) : info.accepted) {
+        // Done, or the person cancelled or removed it in GrabLine. Handing a
+        // cancelled download back would start it all over again.
         await finishTakeover(id, true);
+      } else if (!reply?.appRunning) {
+        // Closed with the download on its list: it goes on when GrabLine is
+        // opened again, so the browser's copy stays paused. Closed before it
+        // got that far: the browser does it.
+        if (newJob) away = true;
+        else await finishTakeover(id, false);
+      } else if (!newJob && Date.now() - info.startedAt > 90_000) {
+        await finishTakeover(id, false);
       }
     }
   } catch {
-    // If the native host goes away, let the browser finish the original URL.
-    for (const id of pendingTakeovers.keys()) await finishTakeover(id, false);
+    // The native host is gone. What GrabLine never took goes to the browser;
+    // the rest is on GrabLine's list and waits for it.
+    for (const [id, info] of pendingTakeovers) {
+      if (info.accepted) away = true;
+      else await finishTakeover(id, false);
+    }
   } finally {
     takeoverPolling = false;
-    scheduleTakeoverPoll();
+    scheduleTakeoverPoll(away ? 30_000 : 2000);
   }
 }
 

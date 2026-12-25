@@ -10,7 +10,7 @@ import logging
 from typing import Any, BinaryIO
 from urllib.parse import urlsplit
 
-from app.core import instance
+from app.core import instance, launcher
 from app.core.mediaurl import captured_video_page
 from app.db.database import Database
 from app.native_host.protocol import ProtocolError, read_message, write_message
@@ -236,6 +236,10 @@ def serve(stdin: BinaryIO, stdout: BinaryIO, db: Database) -> None:
             return
         try:
             reply = handle_message(db, message)
+            # Only from the browser's own pipe, never through handle_message,
+            # which paired phones use too.
+            if message.get("type") == "focus" and not reply.get("appRunning"):
+                reply["starting"] = launcher.start_app()
         except Exception:  # never crash the channel; reply and carry on
             log.exception("failed to handle message")
             reply = {"type": "error", "message": "internal host error"}

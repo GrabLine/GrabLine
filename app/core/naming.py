@@ -13,6 +13,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 FALLBACK_NAME = "download"
 MAX_NAME_LENGTH = 150
+#: Linux and macOS count bytes (255 at most), not characters: 150 characters of
+#: Chinese or Arabic are up to 450. The rest is room for ".gl-part", " (1)" and
+#: yt-dlp's longer working names.
+MAX_NAME_BYTES = 200
 _MAX_EXT_LENGTH = 16
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -25,16 +29,22 @@ _WINDOWS_RESERVED = frozenset(
 
 def sanitize_filename(name: str, max_length: int = MAX_NAME_LENGTH) -> str:
     """Make an arbitrary (often title-derived) string safe as a filename."""
-    name = _INVALID_CHARS.sub("_", name).strip().strip(".")
+    name = _INVALID_CHARS.sub("_", name).strip().strip(". ")
     if not name:
         return FALLBACK_NAME
-    if name.split(".")[0].upper() in _WINDOWS_RESERVED:
+    if name.split(".")[0].rstrip().upper() in _WINDOWS_RESERVED:
         name = "_" + name
     if len(name) > max_length:
         root, ext = os.path.splitext(name)
         ext = ext[:_MAX_EXT_LENGTH]
         name = root[: max_length - len(ext)] + ext
-    return name
+    if len(name.encode("utf-8", "replace")) > MAX_NAME_BYTES:
+        root, ext = os.path.splitext(name)
+        ext = ext if len(ext.encode("utf-8", "replace")) <= 64 else ""
+        room = MAX_NAME_BYTES - len(ext.encode("utf-8", "replace"))
+        # "ignore" drops the character the cut went through.
+        name = root.encode("utf-8", "replace")[:room].decode("utf-8", "ignore") + ext
+    return name.rstrip(". ") or FALLBACK_NAME
 
 
 _ENDPOINT_SUFFIXES = {".php", ".asp", ".aspx", ".ashx", ".jsp", ".do"}
@@ -189,6 +199,13 @@ def extension_for_type(content_type: str | None) -> str:
     return _MIME_EXTENSIONS.get(mime) or _BUILTIN_MIMES.guess_extension(mime) or ""
 
 
+def _has_extension(name: str) -> bool:
+    """Does the name end in a file extension? "Report v2.0" ends in a version
+    number and "Dr. Strangelove" in a word, and both need one added."""
+    suffix = Path(name).suffix
+    return bool(suffix) and " " not in suffix and not re.search(r"\d\.\d{1,2}$", name)
+
+
 def filename_with_type(name: str, content_type: str | None) -> str:
     """Restore missing suffixes without changing explicit or custom extensions."""
     name = sanitize_filename(name)
@@ -196,7 +213,7 @@ def filename_with_type(name: str, content_type: str | None) -> str:
     mime = (content_type or "").split(";", 1)[0].strip().lower()
     if name.lower() in _MIME_SUFFIX_ALIASES.get(mime, set()):
         suffix = "." + name.lower()
-    if not suffix or Path(name).suffix:
+    if not suffix or _has_extension(name):
         return name
     stem = FALLBACK_NAME if name.lower() == suffix[1:] else name
     return sanitize_filename(stem + suffix)

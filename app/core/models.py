@@ -128,3 +128,11 @@ class Queue:
     stop_time: str = "00:00"
     depends_on: int | None = None
     category: str = ""
+
+
+#: "No queue was chosen for this add - apply the automatic rules" (a category
+#: queue, else the configured default queue, else the global default).
+#: Distinct from ``None``, which is a real, explicit choice meaning "the
+#: default queue, no named queue". SQLite row ids start at 1, so -1 can never
+#: collide with a queue.
+AUTO_QUEUE = -1

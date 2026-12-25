@@ -393,6 +393,25 @@ def test_ssh_root_listing_returns_downloadable_single_slash_url(monkeypatch, fol
         def close(self):
             pass
 
-    monkeypatch.setattr(cloud, "_sftp_client", lambda url, store: (Client(), Sftp()))
+    monkeypatch.setattr(cloud, "_sftp_client", lambda url, store, proxy=None: (Client(), Sftp()))
     entries = cloud.list_folder(folder)
     assert entries[0].url == folder + "file.bin"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.reddit.com/r/videos/s/AbC123",
+        "https://www.instagram.com/s/AbC123",
+        "https://example.test/deep/inside/a/site/s/AbC123",
+        "https://example.test/s/AbC123/comments",
+    ],
+)
+def test_unrelated_share_links_are_left_alone(url: str):
+    assert cloudlinks.direct_download_url(url) is None
+
+
+@pytest.mark.parametrize("prefix", ["", "/index.php", "/nextcloud", "/cloud/index.php"])
+def test_nextcloud_shares_work_below_an_install_folder(prefix: str):
+    base = f"https://files.example.test{prefix}/s/AbC123"
+    assert cloudlinks.direct_download_url(base) == f"{base}/download"

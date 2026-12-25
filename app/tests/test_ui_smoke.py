@@ -1377,6 +1377,17 @@ def test_pause_resume_toolbar_accessible_name_follows_action(db: Database, tmp_p
         window._update_toggle_button()
         assert window._toggle_btn.toolTip() == "Resume"
         assert window._toggle_btn.accessibleName() == "Resume"
+        assert window._toggle_btn.isEnabled()
+
+        # A finished file can be neither paused nor resumed.
+        db.set_job_status(job.id, JobStatus.COMPLETED)
+        window.refresh()
+        window.table.selectRow(0)
+        window._update_toggle_button()
+        assert not window._toggle_btn.isEnabled()
+        window.table.clearSelection()
+        window._update_toggle_button()
+        assert window._toggle_btn.isEnabled()
     finally:
         window.shutdown()
         manager.shutdown()
@@ -1706,6 +1717,7 @@ def _drawer(manager: DownloadManager, ffmpeg: str | None = None) -> DetailDrawer
         on_remove=noop,
         on_extract=noop,
         on_security=noop,
+        on_resume=noop,
     )
 
 
@@ -1967,3 +1979,76 @@ def test_settings_import_refreshes_fields_and_live_callback(
         ) == normalize("Ctrl+Alt+Z")
     finally:
         view.close()
+
+
+def test_an_open_drawer_follows_a_right_click_but_is_not_opened_by_one(
+    db: Database, tmp_path: Path
+):
+    _qapp()
+    settings = Settings(db)
+    settings.download_dir = tmp_path
+    manager = DownloadManager(db, settings=settings, max_concurrent=0)
+    window = MainWindow(manager, settings)
+    try:
+        for name in ("one.bin", "two.bin"):
+            db.create_job(f"http://example.invalid/{name}", str(tmp_path), name)
+        window.show()
+        window.refresh()
+        first, second = window._row_job_ids[:2]
+
+        def right_click(row: int) -> None:
+            window._suppress_drawer = True
+            window.table.selectRow(row)
+            window._suppress_drawer = False
+
+        right_click(0)
+        assert window._drawer.isHidden()
+        window.table.clearSelection()
+        window.table.selectRow(0)
+        assert window._drawer.current_id() == first
+        right_click(1)
+        assert not window._drawer.isHidden()
+        assert window._drawer.current_id() == second
+    finally:
+        window.shutdown()
+        manager.shutdown()
+
+
+def test_the_preview_picture_is_asked_for_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One dropped connection left the quality window with an empty frame."""
+    import httpx
+
+    from app.ui import quality_panel
+
+    ensure_app()
+    calls: list[str] = []
+
+    def flaky(url: str, **_kwargs: object) -> httpx.Response:
+        calls.append(url)
+        if len(calls) == 1:
+            raise httpx.ConnectTimeout("dropped")
+        return httpx.Response(200, content=b"picture")
+
+    monkeypatch.setattr(httpx, "get", flaky)
+    fetcher = quality_panel._ThumbnailFetcher("https://pictures.test/a.jpg")
+    got: list[bytes] = []
+    fetcher.loaded.connect(got.append)
+    fetcher.run()
+    assert got == [b"picture"]
+    assert len(calls) == 2
+
+
+def test_the_image_picker_leaves_room_for_the_pictures(monkeypatch):
+    from app.tests.qt_app import ensure_app
+    from app.ui import gallery_panel
+
+    app = ensure_app()
+    monkeypatch.setattr(gallery_panel._ThumbnailThread, "run", lambda self: None)
+    panel = gallery_panel.GalleryPanel(["https://h.test/a.png", "https://h.test/b.png"])
+    try:
+        panel.show()
+        app.processEvents()
+        # Measured before any picture arrives, and kept: it must fit one already.
+        assert panel.grid.visualItemRect(panel.grid.item(0)).height() >= gallery_panel._THUMB_SIZE
+    finally:
+        panel.close()

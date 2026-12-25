@@ -89,6 +89,18 @@ def test_checksum_mismatch_refuses_install(server: MediaServer, tmp_path: Path):
     assert not (bin_dir / FFMPEG_NAME).exists()
 
 
+def test_a_binary_that_does_not_run_is_not_left_behind(server: MediaServer, tmp_path: Path):
+    archive = _zip({FFMPEG_NAME: b"not a program"})
+    url = server.add("/broken.zip", archive)
+    with pytest.raises(DownloadError, match="failed to run"):
+        ensure_ffmpeg(bin_dir=tmp_path, pins=_pins_for(url, archive, "zip"))
+    assert list(tmp_path.iterdir()) == []  # or the next download would use it
+    (tmp_path / FFMPEG_NAME).write_bytes(b"the working one")
+    with pytest.raises(DownloadError, match="failed to run"):
+        ensure_ffmpeg(bin_dir=tmp_path, pins=_pins_for(url, archive, "zip"))
+    assert (tmp_path / FFMPEG_NAME).read_bytes() == b"the working one"
+
+
 def test_unknown_platform_is_friendly(tmp_path: Path):
     with pytest.raises(DownloadError, match="manually"):
         ensure_ffmpeg(bin_dir=tmp_path, pins={})
@@ -109,3 +121,23 @@ def test_find_ffmpeg_prefers_explicit_setting(db: Database, tmp_path: Path):
     settings = Settings(db)
     settings.ffmpeg_path = str(fake)
     assert find_ffmpeg(settings) == str(fake)
+
+
+def test_pinned_builds_are_ones_that_stay_online() -> None:
+    """The build project deletes its daily builds after two weeks and keeps the
+    last one of each month; a pinned daily build left Windows and Linux without
+    any way to get FFmpeg."""
+    import re
+    from datetime import date, timedelta
+
+    from app.core.ffmpeg_pins import PINS
+
+    urls = [archive.url for archives in PINS.values() for archive in archives]
+    builds = [url for url in urls if "FFmpeg-Builds" in url]
+    assert len(builds) >= 3
+    for url in builds:
+        tag = re.search(r"/autobuild-(\d{4})-(\d{2})-(\d{2})-", url)
+        assert tag is not None, url
+        year, month, dom = (int(part) for part in tag.groups())
+        day = date(year, month, dom)
+        assert (day + timedelta(days=1)).month != day.month, f"not a month-end build: {url}"

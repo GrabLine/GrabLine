@@ -228,6 +228,20 @@ class IconButton(QPushButton):
         self.setIconSize(QSize(16, 16))
         self.retint()
 
+    def show_label(self, label: str) -> None:
+        """Show ``label`` beside the icon, or only the icon when empty."""
+        text = f"  {label}" if label else ""
+        if text != self.text():
+            self.setText(text)
+
+    def width_with(self, label: str) -> int:
+        """How wide this button would be with ``label`` beside its icon."""
+        before = self.text()
+        self.setText(f"  {label}" if label else "")
+        width = self.sizeHint().width()
+        self.setText(before)
+        return width
+
     def set_icon_name(self, icon_name: str) -> None:
         """Swap the glyph (e.g. a pause button flipping to resume)."""
         if icon_name != self._icon_name:

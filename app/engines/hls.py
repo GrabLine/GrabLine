@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 from collections import deque
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import IO
@@ -36,9 +37,11 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.core import naming, net, proc
-from app.core.ffmpeg import tls_arguments
+from app.core import diskspace, naming, net, proc
+from app.core.errors import DownloadError
+from app.core.ffmpeg import ensure_ffmpeg, tls_arguments
 from app.core.models import Job, JobStatus
+from app.core.ratelimit import RateLimiter
 from app.db.database import Database
 from app.engines.manifest import is_master_playlist, playlist_duration
 
@@ -108,6 +111,9 @@ class HlsDownload:
         max_attempts: int = 2,
         proxy: str | None = None,
         insecure: bool = False,
+        limiters: Sequence[RateLimiter] = (),
+        bypass_hosts: tuple[str, ...] = (),
+        user_agent: str | None = None,
     ) -> None:
         self.db = db
         self.job = job
@@ -119,6 +125,11 @@ class HlsDownload:
         #: Accept an invalid/self-signed certificate for this stream's manifest
         #: and key/segment fetches (global setting OR this job's own override).
         self.insecure = insecure
+        #: Every speed cap that applies: app-wide, this download, its host, and
+        #: its fair share. Live, so a changed limit works mid-stream.
+        self._limiters = tuple(limiters)
+        self.bypass_hosts = bypass_hosts
+        self._space = diskspace.SpaceGuard(Path(job.dest_dir))
         self._stop_event = threading.Event()
         self._cancelled = False
         self._downloaded = 0
@@ -145,7 +156,7 @@ class HlsDownload:
         # -headers block; a real browser handoff already set them, so setdefault
         # leaves the handoff's values untouched. FFmpeg suppresses its default
         # User-Agent when the -headers block already carries one.
-        self._headers.setdefault("User-Agent", net.DEFAULT_USER_AGENT)
+        self._headers.setdefault("User-Agent", user_agent or net.DEFAULT_USER_AGENT)
         hls_referer = net.default_referer(self._input_url)
         if hls_referer:
             self._headers.setdefault("Referer", hls_referer)
@@ -167,8 +178,22 @@ class HlsDownload:
     def bytes_downloaded(self) -> int:
         return self._downloaded
 
+    def _ensure_ffmpeg(self) -> None:
+        """Fetch FFmpeg once when this PC has none, as video downloads do. A
+        first stream used to fail and send people to Settings for it."""
+        if self.ffmpeg_path:
+            return
+        try:
+            log.info("job %s: FFmpeg not found - fetching a pinned build (one-time)", self.job.id)
+            self.ffmpeg_path = str(ensure_ffmpeg(proxy=self.proxy))
+        except Exception as exc:  # the job then fails with the way to fix it by hand
+            log.warning("job %s: could not provision FFmpeg: %s", self.job.id, exc)
+
     def run(self) -> JobStatus:
         self.db.set_job_status(self.job.id, JobStatus.DOWNLOADING)
+        self._ensure_ffmpeg()
+        if self._stop_event.is_set():
+            return self._settle_stopped(self.job.part_path, keep_progress=not self._cancelled)
         if not self.ffmpeg_path:
             return self._finish_failed(
                 "FFmpeg is required to save this stream. Install it from Settings"
@@ -298,7 +323,12 @@ class HlsDownload:
         env = None
         if self.proxy:
             # FFmpeg reads http(s)_proxy from the environment for http inputs.
-            env = {**os.environ, "http_proxy": self.proxy, "https_proxy": self.proxy}
+            env = {
+                **os.environ,
+                "http_proxy": self.proxy,
+                "https_proxy": self.proxy,
+                "no_proxy": ",".join(self.bypass_hosts),
+            }
         try:
             process = subprocess.Popen(  # argument list only - no shell (S1)
                 self._command(part),
@@ -323,11 +353,18 @@ class HlsDownload:
         last_estimate = 0
         last_growth = time.monotonic()
         stalled = False
+        disk_error: str | None = None
         while process.poll() is None:
             if self._stop_event.is_set():
                 self._terminate(process)
                 break
             now = time.monotonic()
+            try:
+                self._space.check()
+            except DownloadError as exc:
+                self._terminate(process)
+                disk_error = str(exc)
+                break
             if part.exists():
                 size = part.stat().st_size
                 if size != self._downloaded:
@@ -351,6 +388,9 @@ class HlsDownload:
 
         if self._stop_event.is_set():
             return self._settle_stopped(part)
+        if disk_error is not None:
+            _discard(part)
+            return self._finish_failed(disk_error)
         if stalled:
             # A stall at the very end is usually not a failure: the CDN holds
             # a trailing connection open after the last segment, the file stops
@@ -460,6 +500,7 @@ class HlsDownload:
             with (
                 net.build_client(
                     proxy=self.proxy,
+                    bypass_hosts=self.bypass_hosts,
                     insecure=self.insecure,
                     trusted_host=net.host_of(self._origin),
                     http2=False,
@@ -514,6 +555,17 @@ class HlsDownload:
             # the old file splices two streams together. See _check_manifest.
             self._check_manifest_identity(text, base_url, work)
             _hide_dir(work)  # a big stream's thousands of parts shouldn't clutter the folder
+            # The separate sound track first. Its playlist failing used to be
+            # ignored, and the video was saved as finished without any sound.
+            audio = None
+            if self._audio_url:
+                audio = self._fetch_audio_playlist(self._audio_url)
+                if audio is None:
+                    keep_work = not self._cancelled
+                    if self._stop_event.is_set():
+                        return self._settle_stopped(part, keep_progress=keep_work)
+                    # FFmpeg gets a try at both; it fails outright without sound.
+                    return None
             video = self._prepare_local_manifest(text, base_url, work, "video")
             if video is None:
                 if self._stop_event.is_set():
@@ -521,19 +573,21 @@ class HlsDownload:
                     return self._settle_stopped(part, keep_progress=not self._cancelled)
                 return None
             inputs = [video]
-            if self._audio_url:
-                audio = self._fetch_url_text(self._audio_url)
-                if audio is not None:
-                    audio_manifest = self._prepare_local_manifest(audio[0], audio[1], work, "audio")
-                    if audio_manifest is None:
-                        if self._stop_event.is_set():
-                            keep_work = not self._cancelled
-                            return self._settle_stopped(part, keep_progress=not self._cancelled)
-                        return None
-                    inputs.append(audio_manifest)
+            if audio is not None:
+                audio_manifest = self._prepare_local_manifest(
+                    audio[0], audio[1], work, "audio", already=self._downloaded
+                )
+                if audio_manifest is None:
+                    keep_work = not self._cancelled
+                    if self._stop_event.is_set():
+                        return self._settle_stopped(part, keep_progress=keep_work)
+                    return None
+                inputs.append(audio_manifest)
             if self._stop_event.is_set():
                 keep_work = not self._cancelled
                 return self._settle_stopped(part, keep_progress=not self._cancelled)
+            # Combining writes the whole stream a second time.
+            diskspace.ensure_space(part.parent, self._downloaded)
             status = self._remux_local(inputs, part)
             if status is not None:
                 return status  # remuxed into the final MP4 - done
@@ -550,6 +604,11 @@ class HlsDownload:
             return self._finish_failed(
                 self._failure or "downloaded the stream but could not combine its parts into an MP4"
             )
+        except DownloadError as exc:  # the drive is full: keep what is there
+            keep_work = True
+            return self._finish_failed(str(exc))
+        except ValueError as exc:  # an address the playlist may not point at
+            return self._finish_failed(str(exc))
         except (OSError, httpx.HTTPError) as exc:
             log.info("hls job %s: native fetch failed (%s)", self.job.id, exc)
             if self._headers:
@@ -572,15 +631,29 @@ class HlsDownload:
             if not keep_work:
                 shutil.rmtree(work, ignore_errors=True)
 
+    def _fetch_audio_playlist(self, url: str) -> tuple[str, str] | None:
+        """The sound track's playlist, tried a few times before giving up."""
+        for attempt in range(3):
+            if attempt and self._stop_event.wait(float(attempt)):
+                return None
+            found = self._fetch_url_text(url)
+            if found is not None:
+                return found
+        log.warning("hls job %s: the audio playlist could not be loaded", self.job.id)
+        self._failure = "the sound track of this stream could not be loaded"
+        return None
+
     def _prepare_local_manifest(
-        self, text: str, base_url: str, work: Path, prefix: str
+        self, text: str, base_url: str, work: Path, prefix: str, *, already: int = 0
     ) -> Path | None:
         """Rewrite a media playlist to point at local files, fetch them, and
-        write the local manifest. None if there is nothing to fetch or a stop."""
+        write the local manifest. None if there is nothing to fetch or a stop.
+        ``already`` is what earlier tracks of this stream brought in, so the
+        progress continues instead of jumping back."""
         rewritten, downloads = self._localize(text, base_url, prefix)
         if not any(name.endswith(".ts") for _, name in downloads):
             return None  # no media segments - not a playlist we can fetch locally
-        if not self._fetch_segments(downloads, work):
+        if not self._fetch_segments(downloads, work, already=already):
             return None  # stopped part-way (a failed part raises, caught above)
         manifest = work / f"{prefix}.m3u8"
         manifest.write_text(rewritten, encoding="utf-8")
@@ -667,7 +740,9 @@ class HlsDownload:
             out.append(line)
         return "\n".join(out) + "\n", downloads
 
-    def _fetch_segments(self, downloads: list[tuple[str, str]], work: Path) -> bool:
+    def _fetch_segments(
+        self, downloads: list[tuple[str, str]], work: Path, *, already: int = 0
+    ) -> bool:
         """Download every (url, local_name) into ``work`` with the browser
         headers, in parallel. Raises on a refused part; returns False if the job
         was paused/cancelled part-way, True when all parts are on disk.
@@ -693,7 +768,7 @@ class HlsDownload:
         done = total - len(pending)
         inflight = 0  # bytes streamed for parts not yet confirmed (for a smooth bar)
         last_write = 0.0
-        self._downloaded = confirmed
+        self._downloaded = already + confirmed
         if not pending:
             return not self._stop_event.is_set()
 
@@ -720,11 +795,14 @@ class HlsDownload:
                                     with lock:
                                         inflight -= wrote  # abandon this part's bytes
                                     return  # leave the .part; it is refetched next run
+                                self._space.check()
                                 fh.write(chunk)
                                 wrote += len(chunk)
+                                for limiter in self._limiters:
+                                    limiter.throttle(len(chunk), self._stop_event)
                                 with lock:
                                     inflight += len(chunk)
-                                    self._downloaded = confirmed + inflight
+                                    self._downloaded = already + confirmed + inflight
                                     now = time.monotonic()
                                     # Report streamed bytes as they arrive (not only
                                     # on whole-part completion), so the speed graph is
@@ -734,14 +812,15 @@ class HlsDownload:
                                         self.db.update_job_downloaded(self.job.id, self._downloaded)
                                         if done:
                                             self.db.update_job_total(
-                                                self.job.id, int(confirmed / done * total)
+                                                self.job.id,
+                                                already + int(confirmed / done * total),
                                             )
                     os.replace(tmp, dest)  # atomic: only a complete segment becomes `name`
                     with lock:
                         confirmed += dest.stat().st_size
                         inflight -= wrote  # its bytes are now counted as confirmed
                         done += 1
-                        self._downloaded = confirmed + inflight
+                        self._downloaded = already + confirmed + inflight
                     return
                 except (httpx.HTTPError, OSError):
                     with lock:
@@ -758,6 +837,7 @@ class HlsDownload:
         with (
             net.build_client(
                 proxy=self.proxy,
+                bypass_hosts=self.bypass_hosts,
                 insecure=self.insecure,
                 trusted_host=net.host_of(self._origin),
                 # Redirects are followed by stream_scoped, which re-scopes the
@@ -792,7 +872,7 @@ class HlsDownload:
                 raise
         # Final flush so the persisted progress matches what is on disk.
         with lock:
-            self.db.update_job_downloaded(self.job.id, confirmed)
+            self.db.update_job_downloaded(self.job.id, already + confirmed)
         return not self._stop_event.is_set()
 
     def _remux_local(self, inputs: list[Path], part: Path) -> JobStatus | None:

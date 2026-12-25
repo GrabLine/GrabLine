@@ -400,6 +400,42 @@ def test_youtube_analysis_escalates_only_on_auth_wall(
     assert calls == [(False, False)]
 
 
+def test_inspect_retries_without_the_login_that_hides_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A signed-in YouTube tab hands its cookie over; YouTube can answer that
+    with no formats at all for a video everybody else may watch."""
+    engine = SmartEngine()
+    calls: list[tuple[bool, dict[str, str]]] = []
+    raw = "ERROR: [youtube] v: No video formats found!; please report this issue on yt-dlp"
+
+    def fake_extract(
+        url: str, *, use_session: bool, headers: dict[str, str] | None, **kwargs: Any
+    ) -> dict[str, Any]:
+        calls.append((use_session, dict(headers or {})))
+        if use_session or "Cookie" in (headers or {}):
+            raise DownloadError("no formats") from Exception(raw)
+        return {
+            "id": "v",
+            "title": "T",
+            "formats": [
+                {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a", "height": 360, "ext": "mp4"}
+            ],
+        }
+
+    monkeypatch.setattr(engine, "_extract_info", fake_extract)
+    sent = {"Cookie": "SID=1", "Referer": "https://www.youtube.com/"}
+    result = engine.inspect("https://www.youtube.com/watch?v=v", headers=sent)
+    assert isinstance(result, MediaInfo) and result.title == "T"
+    assert calls == [(False, sent), (False, {"Referer": "https://www.youtube.com/"})]
+
+
+def test_no_formats_is_explained_in_plain_words() -> None:
+    raw = "ERROR: [{}] x: No video formats found!; please report this issue on github"
+    assert "YouTube didn't return" in friendly_error(raw.format("youtube"))
+    assert "yt-dlp" not in friendly_error(raw.format("generic"))
+
+
 def test_inspect_tries_next_browser_when_cookie_store_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -451,7 +487,10 @@ def test_resolve_thread_does_not_force_youtube_session() -> None:
     from app.ui.work_threads import ResolveThread
 
     settings = SimpleNamespace(
-        use_browser_session=False, session_browser="firefox", proxy=None, insecure_ssl=False
+        use_browser_session=False,
+        session_browser="firefox",
+        proxy_for=lambda _url: None,
+        insecure_ssl=False,
     )
     thread = ResolveThread(
         resolver=object(),  # type: ignore[arg-type]
@@ -482,7 +521,10 @@ def test_resolve_thread_does_not_prefetch_during_analysis(
             return Resolution(url=url, kind=JobKind.SMART, message=None)
 
     settings = SimpleNamespace(
-        use_browser_session=False, session_browser="firefox", proxy=None, insecure_ssl=False
+        use_browser_session=False,
+        session_browser="firefox",
+        proxy_for=lambda _url: None,
+        insecure_ssl=False,
     )
     thread = ResolveThread(
         resolver=FakeResolver(),  # type: ignore[arg-type]

@@ -48,8 +48,9 @@ GUI-facing API (every method is thread-safe; call them from the GUI thread)
 ``send_phone_command(device_id, command_id, action, job_id)``
                                 one ``phone.command`` event (section 20) to
                                 the device's newest connection that
-                                subscribed to the ``phone`` topic; returns
-                                ``sent``, ``offline``, ``busy`` or ``failed``.
+                                subscribed to the ``phone`` topic. Returns at
+                                once with a function that withdraws it;
+                                ``phoneCommandOutcome`` says how it went.
 ``online_devices()``            ids of devices with an open connection.
 ``running``, ``port``, ``pc_id``, ``pc_name``, ``bound_addresses()``
 
@@ -126,7 +127,6 @@ REFRESH_INTERVAL_MS = 5000
 TICK_MS = 250
 LINGER_S = 1.0  # how long a closed connection may take to go away
 MAX_TLS_HANDSHAKE_BYTES = 65536
-COMMAND_WAIT_S = 5.0  # how long send_phone_command waits for the listener thread
 EVENT_BACKLOG_BYTES = 1_048_576  # unsent bytes above which events are skipped
 MAX_BACKLOG_BYTES = 8 * 1_048_576  # unsent bytes above which the peer is dropped
 DEFAULT_FEATURES = (
@@ -421,6 +421,7 @@ class RemoteListener(QObject):
     devicesChanged = Signal()
     presenceChanged = Signal(str)
     subscribersChanged = Signal(int)
+    phoneCommandOutcome = Signal(int, str)
     _invoke = Signal(object)
 
     def __init__(
@@ -622,35 +623,39 @@ class RemoteListener(QObject):
         """Devices with at least one open, logged-in connection right now."""
         return self._online
 
-    def send_phone_command(self, device_id: str, command_id: int, action: str, job_id: int) -> str:
+    def send_phone_command(
+        self, device_id: str, command_id: int, action: str, job_id: int
+    ) -> Callable[[], None]:
         """Section 20: one ``phone.command`` to the device's newest connection
-        that subscribed to ``phone``. Returns ``sent``, ``offline`` (no such
+        that subscribed to ``phone``. Never waits. ``phoneCommandOutcome``
+        carries ``(command_id, outcome)``: ``sent``, ``offline`` (no such
         connection), ``busy`` (over 10 a second to this device) or ``failed``
-        (it could not be written)."""
-        if not self._alive:
-            return "failed"
+        (it could not be written). Calling the returned function withdraws the
+        command: once it returns, a command not yet sent never will be."""
         lock = threading.Lock()
-        state: dict[str, Any] = {"cancelled": False, "result": None}
-        done = threading.Event()
+        withdrawn = False
+
+        def withdraw() -> None:
+            nonlocal withdrawn
+            with lock:
+                withdrawn = True
 
         def run() -> None:
+            outcome = "failed"
             try:
                 with lock:
-                    if not state["cancelled"]:
-                        state["result"] = self._phone_command(device_id, command_id, action, job_id)
-            finally:
-                done.set()  # the waiting GUI thread is released even if this raised
+                    if withdrawn:
+                        return
+                    outcome = self._phone_command(device_id, command_id, action, job_id)
+            except Exception:
+                log.exception("a phone command could not be sent")
+            self.phoneCommandOutcome.emit(command_id, outcome)
 
-        if threading.get_ident() == self._ident:
-            run()
+        if self._alive:
+            self._post(run)
         else:
-            self._invoke.emit(run)
-            if not done.wait(COMMAND_WAIT_S):
-                # Giving up must also stop the command from being sent later.
-                with lock:
-                    state["cancelled"] = True
-        result = state["result"]
-        return result if isinstance(result, str) else "failed"
+            self.phoneCommandOutcome.emit(command_id, "failed")
+        return withdraw
 
     # ------------------------------------------------------------ on and off
 

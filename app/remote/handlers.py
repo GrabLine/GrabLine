@@ -18,7 +18,7 @@ import os
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
@@ -141,6 +141,17 @@ def job_object(
 # ------------------------------------------------------------------ handlers
 
 
+#: Read-only requests that look at one file per finished download. With a long
+#: history, or a drive that has gone to sleep, that takes long enough to freeze
+#: the window, so they are answered off the GUI thread.
+_BACKGROUND = frozenset(("files", "jobs"))
+
+
+def _at_once(work: Callable[[], None]) -> bool:
+    work()
+    return True
+
+
 class RemoteHandlers:
     """One instance per app; stateless apart from the request log."""
 
@@ -153,6 +164,8 @@ class RemoteHandlers:
         identity: Identity,
         live: LiveLookup,
         analyze: Callable[[str, Responder, Failer], None] | None = None,
+        background: Callable[[Callable[[], None]], bool] = _at_once,
+        foreground: Callable[[Callable[[], None]], None] = lambda work: work(),
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._manager = manager
@@ -163,6 +176,10 @@ class RemoteHandlers:
         self._live = live
         self._analyze = analyze
         self._clock = clock
+        #: Runs the requests that check many files on disk (see _BACKGROUND).
+        self._background = background
+        #: Runs work in turn with the events a phone is sent (the GUI thread).
+        self._foreground = foreground
         self._recent: dict[tuple[str, str, str | None, int | None, str | None], tuple[float, int]]
         self._recent = {}
         self.outbox = Outbox(self._db)
@@ -181,6 +198,35 @@ class RemoteHandlers:
 
     def handle(self, device_id: str, request: Request, respond: Responder, fail: Failer) -> None:
         """Answer one validated request; exactly one of respond/fail is called."""
+        if request.type not in _BACKGROUND:
+            self._answer(device_id, request, respond, fail)
+            return
+        if request.type == "jobs":
+            taken = self._background(lambda: self._list_jobs(device_id, request, respond, fail))
+        else:
+            taken = self._background(lambda: self._answer(device_id, request, respond, fail))
+        if not taken:
+            fail(RequestError("rateLimited", "busy", retryAfterMs=2000))
+
+    def _list_jobs(
+        self, device_id: str, request: Request, respond: Responder, fail: Failer
+    ) -> None:
+        """Only the slow part, looking at the files, happens here. The states
+        are read afterwards, in turn with the events: a list read earlier but
+        sent later than "finished" would set the phone back to "downloading"."""
+        on_disk: dict[int, bool] = {}
+        try:
+            page, _more, _total = self._jobs_page(request.fields)
+            for job in page:
+                if job.status is JobStatus.COMPLETED:
+                    on_disk[job.id] = self._file_of(job) is not None
+        except Exception:
+            log.exception("could not check the files of the job list")
+        fields = {**request.fields, "_onDisk": on_disk}
+        ready = replace(request, fields=fields)
+        self._foreground(lambda: self._answer(device_id, ready, respond, fail))
+
+    def _answer(self, device_id: str, request: Request, respond: Responder, fail: Failer) -> None:
         try:
             if request.type == "analyze":
                 self._do_analyze(request.fields, respond, fail)
@@ -322,7 +368,10 @@ class RemoteHandlers:
 
     # ------------------------------------------------------------ job list
 
-    def job(self, job: Job, device: str | None) -> dict[str, Any]:
+    def job(
+        self, job: Job, device: str | None, on_disk: dict[int, bool] | None = None
+    ) -> dict[str, Any]:
+        known = (on_disk or {}).get(job.id) if job.status is JobStatus.COMPLETED else None
         created, updated = self._db.job_timestamps(job.id)
         return job_object(
             job,
@@ -331,7 +380,7 @@ class RemoteHandlers:
             updated,
             self._live(job.id),
             request_id=self._log.request_for_job(job.id, device),
-            fetchable=self._file_of(job) is not None,
+            fetchable=known if known is not None else self._file_of(job) is not None,
         )
 
     # ---------------------------------------------------- files and outbox
@@ -451,7 +500,8 @@ class RemoteHandlers:
             self.on_phone_result(device, f["commandId"], f["result"], f["message"])
         return {"type": "ok"}
 
-    def _h_jobs(self, device: str, f: dict[str, Any]) -> dict[str, Any]:
+    def _jobs_page(self, f: dict[str, Any]) -> tuple[list[Job], bool, int]:
+        """The jobs of one page, whether more follow, and how many match."""
         statuses = _FILTERS[f["filter"]]
         matching = [
             job for job in self._db.list_jobs() if statuses is None or job.status in statuses
@@ -460,12 +510,16 @@ class RemoteHandlers:
         after = f.get("after")
         page_source = [j for j in matching if after is None or j.id < after]
         page = page_source[: f["limit"]]
-        more = len(page_source) > len(page)
+        return page, len(page_source) > len(page), len(matching)
+
+    def _h_jobs(self, device: str, f: dict[str, Any]) -> dict[str, Any]:
+        page, more, total = self._jobs_page(f)
+        on_disk = f.get("_onDisk")
         return {
             "type": "jobs",
-            "jobs": [self.job(job, device) for job in page],
+            "jobs": [self.job(job, device, on_disk) for job in page],
             "nextCursor": encode_cursor(page[-1].id) if (page and more) else None,
-            "total": len(matching),
+            "total": total,
         }
 
     # -------------------------------------------------------------- control
