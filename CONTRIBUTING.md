@@ -78,9 +78,9 @@ and rerun it plus related tests. Validate downloaded bytes with hashes; inspect
 transformed media with FFprobe. A local fixture pass is distinct from a public
 site, actual toolbar popup, native GUI or VM pass.
 
-CI runs the full non-public-network Python suite on Linux and selected
-platform-sensitive cases on Windows/macOS. It does not currently run the Deno
-suite or every opt-in audit. See [Testing](docs/testing.md) for the full scope.
+CI runs the full non-public-network Python suite and the extension's Deno suite
+on Linux, and selected platform-sensitive cases on Windows/macOS. It does not
+run every opt-in audit. See [Testing](docs/testing.md) for the full scope.
 
 ## Branches and pull requests
 
