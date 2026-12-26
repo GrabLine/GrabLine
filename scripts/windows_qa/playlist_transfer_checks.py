@@ -8,9 +8,8 @@ import subprocess
 import time
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from common import ROOT, case, digest
+from common import ROOT, case, digest, pause
 from PySide6.QtCore import QTimer
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox
 
 from app.core.manager import DownloadManager
@@ -84,7 +83,7 @@ try:
                 j.status in [JobStatus.COMPLETED, JobStatus.FAILED] for j in jobs
             ):
                 break
-            QTest.qWait(30)
+            pause(30)
         assert len(jobs) == 2 and all(j.status is JobStatus.COMPLETED for j in jobs), [
             (j.id, j.status, j.error) for j in jobs
         ]

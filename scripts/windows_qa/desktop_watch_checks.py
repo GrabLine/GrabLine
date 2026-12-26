@@ -10,7 +10,7 @@ import wave
 from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from common import ROOT, case, digest
+from common import ROOT, case, digest, pause
 from PySide6.QtCore import QMimeData, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDropEvent
 from PySide6.QtTest import QTest
@@ -53,7 +53,7 @@ def wait(predicate, timeout=15):
         app.processEvents()
         if predicate():
             return
-        QTest.qWait(30)
+        pause(30)
     raise TimeoutError("Desktop readiness deadline: " + window.statusBar().currentMessage())
 
 
@@ -165,7 +165,7 @@ try:
         wait(lambda: "qa-rss-unique" in settings.rss_seen)
         assert len(db.list_jobs()) == before + 2
         window._poll_rss()
-        QTest.qWait(200)
+        pause(200)
         app.processEvents()
         assert len(db.list_jobs()) == before + 2 and "qa-rss-excluded" not in settings.rss_seen
         assert Settings(db).rss_feeds == settings.rss_feeds and Settings(db).torrent_watch_seen

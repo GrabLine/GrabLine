@@ -108,6 +108,8 @@ def _linux_default_browser_id() -> str | None:
         ["xdg-settings", "get", "default-web-browser"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=5,
         env=proc.clean_env(),  # system libs, not the frozen app's bundled ones
     )
@@ -136,6 +138,8 @@ def _darwin_default_browser_id(home: Path) -> str | None:  # pragma: no cover - 
         ["plutil", "-convert", "json", "-o", "-", str(plist)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=5,
     )
     if result.returncode != 0:

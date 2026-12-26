@@ -102,7 +102,13 @@ def read_media_info(path: Path, ffmpeg: str | None) -> MediaSummary | None:
     ]
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, timeout=20, **proc.hidden()
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            **proc.hidden(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.info("ffprobe could not run on %s (%s)", path.name, exc)

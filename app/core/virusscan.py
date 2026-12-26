@@ -75,6 +75,7 @@ def scan(path: Path, pref: str = "auto") -> ScanResult:
             [*prefix, str(path)],
             capture_output=True,
             text=True,
+            errors="replace",
             stdin=subprocess.DEVNULL,
             timeout=600,
             **proc.hidden(),

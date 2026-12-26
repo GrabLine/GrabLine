@@ -57,7 +57,8 @@ try:
                 d.language_combo.setCurrentIndex(index)
                 assert d.apply()
                 language = d.language_combo.currentData()
-                assert Settings(db).language == language
+                # English is the unsaved default, so choosing it first stores nothing.
+                assert (Settings(db).language or i18n.current_language()) == language
                 options.append(language)
             assert len(options) == len(i18n.available_languages())
             e["options"] = options

@@ -1081,5 +1081,7 @@
   "Tools": "工具",
   "Import, export and other tools": "导入、导出和其他工具",
   "Active downloads": "进行中的下载",
-  "Speed, last 30 seconds": "速度，最近 30 秒"
+  "Speed, last 30 seconds": "速度，最近 30 秒",
+  "This torrent is already in your downloads.": "此种子已在你的下载列表中。",
+  "The download folder is not available. Connect the drive, or choose another folder.": "下载文件夹不可用。请连接驱动器或选择其他文件夹。"
 }

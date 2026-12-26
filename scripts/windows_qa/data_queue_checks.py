@@ -10,7 +10,7 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from common import ROOT, case, digest
+from common import ROOT, case, digest, pause
 from PySide6.QtCore import Qt, QTime, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -60,7 +60,7 @@ def wait(predicate, timeout=10):
         app.processEvents()
         if predicate():
             return
-        QTest.qWait(30)
+        pause(30)
     raise TimeoutError("Observable condition did not arrive")
 
 
@@ -275,7 +275,7 @@ try:
             )
             manager._max_concurrent_override = 2
             manager.reload_settings()
-            QTest.qWait(1000)
+            pause(1000)
             assert db.get_job(scheduled.id).status is JobStatus.QUEUED
             wait(lambda: db.get_job(scheduled.id).status is JobStatus.COMPLETED, 145)
             final = db.get_job(scheduled.id)

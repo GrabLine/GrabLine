@@ -335,6 +335,8 @@ class HlsDownload:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 env=env,
                 **proc.hidden(),
             )
@@ -936,6 +938,8 @@ class HlsDownload:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     **proc.hidden(),
                 )
             except OSError as exc:

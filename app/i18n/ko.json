@@ -1081,5 +1081,7 @@
   "Tools": "도구",
   "Import, export and other tools": "가져오기, 내보내기 및 기타 도구",
   "Active downloads": "진행 중인 다운로드",
-  "Speed, last 30 seconds": "속도, 최근 30초"
+  "Speed, last 30 seconds": "속도, 최근 30초",
+  "This torrent is already in your downloads.": "이 토렌트는 이미 다운로드에 있습니다.",
+  "The download folder is not available. Connect the drive, or choose another folder.": "다운로드 폴더를 사용할 수 없습니다. 드라이브를 연결하거나 다른 폴더를 선택하세요."
 }

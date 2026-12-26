@@ -72,6 +72,8 @@ def supports_tls_verify(ffmpeg_path: str) -> bool:
             [ffmpeg_path, "-hide_banner", "-h", "protocol=tls"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_PROBE_TIMEOUT,
             **proc.hidden(),
         )
@@ -215,6 +217,8 @@ def _try_out(binary: Path) -> None:
             [str(binary), "-version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             **proc.hidden(),
         )

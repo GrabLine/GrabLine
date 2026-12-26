@@ -7,6 +7,7 @@ breaks far more than the download. They all ask here now.
 
 from __future__ import annotations
 
+import errno
 import shutil
 import sys
 import time
@@ -82,3 +83,16 @@ class SpaceGuard:
             return
         self._next = now + self.INTERVAL
         ensure_space(self._folder, 0)
+
+
+def failure_text(folder: str | Path, exc: OSError) -> str:
+    """The stored error for a file operation that failed while downloading."""
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        return f"permission denied: {folder}"
+    except OSError:
+        return f"the download folder is not available: {folder}"
+    if exc.errno in (errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS):
+        return str(exc)
+    return "unexpected internal error (see log)"

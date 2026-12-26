@@ -5,12 +5,13 @@ through the manager (no mocks - actual libtorrent peers on 127.0.0.1).
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
-from app.core import rss
+from app.core import friendly, rss
 from app.core.errors import DownloadError
 from app.core.manager import DownloadManager
 from app.core.models import JobKind, JobStatus
@@ -18,8 +19,12 @@ from app.core.resolver import Resolver
 from app.core.settings import Settings
 from app.db.database import Database
 from app.engines.torrent import (
+    ALREADY_HERE,
+    SESSION,
+    TorrentDownload,
     create_torrent_file,
     fetch_torrent_bytes,
+    info_hashes_from_magnet,
     is_torrent_source,
     magnet_display_name,
     magnet_from_torrent,
@@ -304,3 +309,35 @@ def test_torrent_queue_is_owned_by_grabline(monkeypatch):
     session = TorrentSession()
     monkeypatch.setattr(session, "session", lambda: Session())
     assert session.add(lt.add_torrent_params()) == "handle"
+
+
+def test_a_running_torrent_belongs_to_one_job(db: Database, tmp_path: Path):
+    """The same torrent added twice shared one libtorrent handle, so cancelling
+    the second download crashed the first ("invalid torrent handle used")."""
+    source = tmp_path / "movie.bin"
+    source.write_bytes(b"m" * 200_000)
+    torrent_file = tmp_path / "movie.torrent"
+    torrent_file.write_bytes(create_torrent_file(source))
+    settings = Settings(db)
+    first, second = (
+        db.create_job(source_url, str(tmp_path / "out"), "movie.bin", kind=JobKind.TORRENT)
+        for source_url in (str(torrent_file), magnet_from_torrent(torrent_file.read_bytes()))
+    )
+    task = TorrentDownload(db, first, settings=settings)  # no peers: it stays running
+    thread = threading.Thread(target=task.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15
+        while task._handle is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert TorrentDownload(db, second, settings=settings).run() is JobStatus.FAILED
+        refused = db.get_job(second.id)
+        assert refused is not None and refused.error == ALREADY_HERE
+        assert friendly.describe(refused.error) == "This torrent is already in your downloads."
+        assert task._handle.is_valid() and thread.is_alive()
+    finally:
+        task.cancel()
+        thread.join(timeout=15)
+    # Free again once the first one is over.
+    assert SESSION.claim(info_hashes_from_magnet(second.url), second.id)
+    SESSION.release(second.id)

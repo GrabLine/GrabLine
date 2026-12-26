@@ -24,6 +24,16 @@ _MESSAGES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
             ),
         ),
         (
+            r"torrent is already in your downloads",
+            N_("This torrent is already in your downloads."),
+        ),
+        (
+            r"download folder is not available",
+            N_(
+                "The download folder is not available. Connect the drive, or choose another folder."
+            ),
+        ),
+        (
             r"not enough free disk space|no space left|winerror 112|disk full|errno 28",
             N_("Not enough free space on the drive. Free some space, then try again."),
         ),
