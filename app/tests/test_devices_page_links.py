@@ -99,7 +99,7 @@ def test_phones_and_pcs_are_two_groups() -> None:
     assert row_names(page.device_list) == ["Pixel 8"]
     assert row_names(page.pc_list) == ["LAPTOP", "DESKTOP"]  # linked to us, then we linked to it
     assert not page.phones_label.isHidden() and not page.pcs_label.isHidden()
-    assert page.phones_label.text() == "PHONES" and page.pcs_label.text() == "PCS"
+    assert page.phones_label.text() == "Phones" and page.pcs_label.text() == "PCs"
     assert page.device_list.accessibleName() == "Phones"
     assert page.pc_list.accessibleName() == "PCs"
     assert page.no_devices_label.isHidden()
@@ -145,8 +145,8 @@ def test_a_linked_pc_shows_its_downloads_live_with_the_right_actions() -> None:
     _service, links, page = make()
     select(page, "DESKTOP")
     assert page.state_label.text().startswith("Online  ·  Linked ")
-    assert page.send_caption.text() == "ADD A LINK TO THIS PC"
-    assert page.jobs_caption.text() == "DOWNLOADS ON THIS PC"
+    assert page.send_caption.text() == "Add a link to this PC"
+    assert page.jobs_caption.text() == "Downloads on this PC"
     assert page.send_button.text() == "Add"
     assert [
         getattr(page.table.item(r, 0), "text", str)() for r in range(page.table.rowCount())
@@ -329,7 +329,7 @@ def test_a_pc_that_linked_to_this_one_is_shown_like_a_phone() -> None:
     page.refresh()
     select(page, "LAPTOP")
     assert page.name_label.text() == "LAPTOP"
-    assert page.jobs_caption.text() == "DOWNLOADS ON THIS PC"
+    assert page.jobs_caption.text() == "Downloads on this PC"
     assert page.send_row.isHidden() and page.send_caption.isHidden(), "a PC never pulls links"
     assert sorted(action_buttons(page, 0)) == ["cancel", "moveToPc", "pause"]
     action_buttons(page, 0)["moveToPc"].click()

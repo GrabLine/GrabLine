@@ -44,11 +44,13 @@ class SpeedTracker:
                 if instant > 0:
                     self._active_seconds += elapsed
                     self._session_bytes += delta
-                self.peak = max(self.peak, self._ema)
         self._last_time = now
         self._last_total = total_downloaded
 
         average = self._session_bytes / self._active_seconds if self._active_seconds > 0 else 0.0
+        # The smoothed speed trails a fast start, and a peak below the average
+        # makes no sense to a reader.
+        self.peak = max(self.peak, self._ema, average)
         eta: float | None = None
         if remaining is not None and remaining > 0 and self._ema > 1:
             eta = remaining / self._ema

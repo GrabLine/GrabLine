@@ -190,8 +190,8 @@ class _StatGrid(QWidget):
         self._rows: dict[str, tuple[QLabel, QLabel]] = {}
         for index, key in enumerate(keys):
             # The key is a stable English identifier used for lookups; the shown
-            # caption is its translation, upper-cased (a no-op for CJK scripts).
-            caption = components.role_label(t(key).upper(), "caption", size=design.FONT["caption"])
+            # caption is its translation.
+            caption = components.role_label(t(key), "muted", size=design.FONT["caption"])
             caption.setAlignment(Qt.AlignmentFlag.AlignTop)
             value = components.role_label("", "value", size=design.FONT["small"])
             value.setWordWrap(True)
@@ -287,9 +287,7 @@ class DetailDrawer(QFrame):
         outer.setSpacing(9)
 
         title_row = QHBoxLayout()
-        title_row.addWidget(
-            components.role_label(t("DETAILS"), "caption", size=design.FONT["caption"])
-        )
+        title_row.addWidget(components.SectionLabel(t("Details")))
         title_row.addStretch(1)
         close = components.IconButton("cancel", "", tooltip=t("Close the details"))
         close.clicked.connect(self.hide)
@@ -366,9 +364,7 @@ class DetailDrawer(QFrame):
         return scroll, lay
 
     def _group(self, layout: QVBoxLayout, title: str, grid: _StatGrid) -> None:
-        layout.addWidget(
-            components.role_label(t(title).upper(), "caption", size=design.FONT["caption"])
-        )
+        layout.addWidget(components.SectionLabel(t(title)))
         layout.addWidget(grid)
 
     def _build_pages(self) -> QWidget:
@@ -397,9 +393,7 @@ class DetailDrawer(QFrame):
         sc = QVBoxLayout(self._spark_card)
         sc.setContentsMargins(11, 9, 11, 9)
         sc.setSpacing(4)
-        sc.addWidget(
-            components.role_label(t("SPEED · LAST 30s"), "caption", size=design.FONT["caption"])
-        )
+        sc.addWidget(components.SectionLabel(t("Speed, last 30 seconds")))
         sc.addWidget(self._spark)
         self._spark_val = components.role_label("", "accent", size=design.FONT["h2"], bold=True)
         self._spark_val.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -496,9 +490,7 @@ class DetailDrawer(QFrame):
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(2)
-        lay.addWidget(
-            components.role_label(t(caption).upper(), "caption", size=design.FONT["caption"])
-        )
+        lay.addWidget(components.role_label(t(caption), "muted", size=design.FONT["caption"]))
         value = components.role_label("", "value", size=design.FONT["small"])
         value.setWordWrap(True)
         value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

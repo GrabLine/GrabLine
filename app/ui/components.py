@@ -43,9 +43,12 @@ _STATUS_LABEL = {
 def role_label(text: str, role: str, *, size: int | None = None, bold: bool = False) -> QLabel:
     """A label whose *color* comes from the global stylesheet (``role`` -> a
     QLabel[role=...] rule), so it re-tints automatically on a theme swap. Size
-    and weight are set on the font here since QSS can't be re-read per widget."""
+    comes the same way (``pt`` -> QLabel[pt=...]); the font is set too, for
+    layouts that measure it before the stylesheet applies."""
     lbl = QLabel(text)
     lbl.setProperty("role", role)
+    if size is not None:
+        lbl.setProperty("pt", str(size))
     if size is not None or bold:
         font = lbl.font()
         if size is not None:
@@ -80,6 +83,8 @@ class ElidingLabel(QLabel):
         self._mode = mode
         if role is not None:
             self.setProperty("role", role)
+        if size is not None:
+            self.setProperty("pt", str(size))
         if size is not None or bold:
             font = self.font()
             if size is not None:
@@ -158,11 +163,13 @@ class Chip(QLabel):
 
 
 class SectionLabel(QLabel):
-    """An all-caps, muted section heading."""
+    """A quiet section heading. Sentence case: capitals are slower to read,
+    and upper() gets Turkish and German wrong."""
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
-        super().__init__(text.upper(), parent)
+        super().__init__(text, parent)
         self.setProperty("role", "caption")
+        self.setProperty("pt", str(design.FONT["caption"]))
         font = self.font()
         font.setPointSize(design.FONT["caption"])
         font.setBold(True)
@@ -178,22 +185,16 @@ class StatTile(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 11, 14, 11)
         lay.setSpacing(3)
-        cap = role_label(caption.upper(), "caption", size=design.FONT["caption"])
+        cap = role_label(caption, "muted", size=design.FONT["caption"])
         self.value = role_label(
             "", "accent" if accent else "strong", size=design.FONT["display"], bold=True
         )
         self.value.setFont(design.numeric_font(self.value.font()))
-        self.sub = role_label("", "muted", size=design.FONT["small"])
-        self.sub.hide()
         lay.addWidget(cap)
         lay.addWidget(self.value)
-        lay.addWidget(self.sub)
 
-    def set_value(self, text: str, sub: str = "") -> None:
+    def set_value(self, text: str) -> None:
         self.value.setText(text)
-        if sub:
-            self.sub.setText(sub)
-            self.sub.show()
 
 
 class IconButton(QPushButton):
@@ -266,20 +267,34 @@ class IconButton(QPushButton):
 
 
 class SidebarButton(QPushButton):
-    """A 36px square nav button for the left rail; active state uses the accent."""
+    """A sidebar nav button: icon and name, or a 38px square with only the icon
+    when the window is narrow. The active one uses the accent."""
 
     def __init__(self, icon_name: str, tooltip: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._icon_name = icon_name
         self._active = False
+        self._label = tooltip
+        self._expanded = False
         self.setToolTip(tooltip)
         # Icon-only nav button: name it for screen readers (it otherwise reads
         # as an unlabeled "button").
         self.setAccessibleName(tooltip)
-        self.setFixedSize(38, 38)
+        self.setFixedHeight(38)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIconSize(QSize(19, 19))
+        self.retint()
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Show the name beside the icon, or only the icon."""
+        self._expanded = expanded
+        self.setText(f"  {self._label}" if expanded else "")
+        # The name is on screen already; a tooltip repeating it is noise.
+        self.setToolTip("" if expanded else self._label)
         self.retint()
 
     def set_active(self, active: bool) -> None:
@@ -294,8 +309,12 @@ class SidebarButton(QPushButton):
         bg = p.accent_dim if self._active else "transparent"
         self.setStyleSheet(
             f"QPushButton {{ border: none; border-radius: {design.RADIUS['md']}px;"
-            f" background: {bg}; }}"
-            f" QPushButton:hover {{ background: {p.row_hover}; }}"
+            f" background: {bg}; color: {color if self._active else p.text2};"
+            f" padding: 0 {10 if self._expanded else 0}px;"
+            f" text-align: {'left' if self._expanded else 'center'};"
+            f" font-weight: {600 if self._active else 400}; }}"
+            f" QPushButton:hover {{ background: {bg if self._active else p.row_hover}; }}"
+            f" QPushButton:focus {{ border: 1px solid {p.accent}; }}"
         )
 
 

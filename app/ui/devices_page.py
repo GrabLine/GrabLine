@@ -280,6 +280,7 @@ class DevicesPage(QWidget):
 
     def _build_left(self) -> QWidget:
         left = QFrame()
+        self.left_nav = left
         left.setObjectName("DevicesNav")
         left.setMinimumWidth(200)
         left.setMaximumWidth(230)
@@ -346,7 +347,7 @@ class DevicesPage(QWidget):
         lay.setContentsMargins(32, 32, 32, 32)
         lay.addStretch(1)
         card = components.card_frame()
-        card.setMaximumWidth(440)
+        card.setMaximumWidth(480)
         card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         inner = QVBoxLayout(card)
         inner.setContentsMargins(24, 20, 24, 22)
@@ -365,6 +366,19 @@ class DevicesPage(QWidget):
             )
         )
         inner.addWidget(self.empty_body)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 8, 0, 0)
+        buttons.setSpacing(8)
+        self.empty_pair_button = components.accent_button(t("Pair a phone or PC"))
+        self.empty_pair_button.clicked.connect(self._pair)
+        buttons.addWidget(self.empty_pair_button)
+        self.empty_link_button = QPushButton(t("Link to another PC"))
+        self.empty_link_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.empty_link_button.clicked.connect(self._open_link_dialog)
+        self.empty_link_button.setVisible(self._links is not None)
+        buttons.addWidget(self.empty_link_button)
+        buttons.addStretch(1)
+        inner.addLayout(buttons)
         centered = QHBoxLayout()
         centered.addStretch(1)
         centered.addWidget(card, 4)
@@ -572,6 +586,8 @@ class DevicesPage(QWidget):
         self.phones_label.setVisible(self.device_list.count() > 0)
         self.pcs_label.setVisible(self.pc_list.count() > 0)
         self.no_devices_label.setVisible(not self._entries)
+        # Nothing to list yet: the card on the right has it all, buttons too.
+        self.left_nav.setVisible(bool(self._entries))
         self._render_right()
 
     def _entry(self, key: str | None) -> _Entry | None:
@@ -700,9 +716,9 @@ class DevicesPage(QWidget):
             self.link_edit.setPlaceholderText(t("Paste a link to send"))
             self.send_button.setText(t("Send"))
             self.send_button.setAccessibleName(t("Send"))
-        self.send_caption.setText(send.upper())
+        self.send_caption.setText(send)
         self.link_edit.setAccessibleName(send)
-        self.jobs_caption.setText(jobs.upper())
+        self.jobs_caption.setText(jobs)
         for widget in (self.action_bar, self.result_label, self.table):
             widget.setAccessibleName(jobs)
         # A PC that linked to this one never pulls links; only phones do.

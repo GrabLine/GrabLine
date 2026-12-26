@@ -27,7 +27,7 @@ def _reset_language():
 
 def test_unknown_language_and_key_fall_back_to_english():
     i18n.set_language("en")
-    assert i18n.t("Add URL") == "Add URL"
+    assert i18n.t("Add a link") == "Add a link"
     i18n.set_language("zz")  # not a shipped language
     assert i18n.current_language() == "en"
     assert i18n.t("A string with no catalog entry") == "A string with no catalog entry"
