@@ -1081,5 +1081,7 @@
   "Tools": "أدوات",
   "Import, export and other tools": "الاستيراد والتصدير وأدوات أخرى",
   "Active downloads": "التنزيلات النشطة",
-  "Speed, last 30 seconds": "السرعة، آخر 30 ثانية"
+  "Speed, last 30 seconds": "السرعة، آخر 30 ثانية",
+  "This torrent is already in your downloads.": "هذا التورنت موجود بالفعل في تنزيلاتك.",
+  "The download folder is not available. Connect the drive, or choose another folder.": "مجلد التنزيل غير متاح. صِل محرك الأقراص أو اختر مجلدًا آخر."
 }

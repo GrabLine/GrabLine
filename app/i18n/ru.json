@@ -1081,5 +1081,7 @@
   "Tools": "Инструменты",
   "Import, export and other tools": "Импорт, экспорт и другие инструменты",
   "Active downloads": "Активные загрузки",
-  "Speed, last 30 seconds": "Скорость за последние 30 секунд"
+  "Speed, last 30 seconds": "Скорость за последние 30 секунд",
+  "This torrent is already in your downloads.": "Этот торрент уже есть в ваших загрузках.",
+  "The download folder is not available. Connect the drive, or choose another folder.": "Папка для загрузок недоступна. Подключите диск или выберите другую папку."
 }

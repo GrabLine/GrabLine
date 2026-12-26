@@ -1720,6 +1720,11 @@ class SmartDownload:
             return self._finish_failed(friendly_error(str(exc)))
         except DownloadError as exc:
             return self._finish_failed(str(exc))
+        except OSError as exc:
+            if self._stop_event.is_set():
+                return self._settle_stopped()
+            log.exception("could not save smart job %s", self.job.id)
+            return self._finish_failed(diskspace.failure_text(self.job.dest_dir, exc))
         except Exception:
             if self._stop_event.is_set():
                 return self._settle_stopped()

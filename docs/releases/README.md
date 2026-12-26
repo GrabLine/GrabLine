@@ -2,7 +2,7 @@
 
 ## Current version
 
-**[GrabLine 1.34.0](1.34.0.md)** starts videos much sooner and names the buttons in
+**[GrabLine 1.34.1](1.34.1.md)** starts videos much sooner and names the buttons in
 the sidebar and toolbar.
 
 Get packages from the [latest GitHub release](https://github.com/GrabLine/GrabLine/releases/latest).

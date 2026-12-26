@@ -398,6 +398,9 @@ class SegmentedDownload:
             return self._run()
         except DownloadError as exc:
             return self._finish_failed(str(exc))
+        except OSError as exc:
+            log.exception("could not save download job %s", self.job.id)
+            return self._finish_failed(diskspace.failure_text(self.job.dest_dir, exc))
         except Exception:
             log.exception("unexpected error while downloading job %s", self.job.id)
             return self._finish_failed("unexpected internal error (see log)")

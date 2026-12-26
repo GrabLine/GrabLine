@@ -122,3 +122,17 @@ def test_no_translation_is_left_as_the_english_source_verbatim(catalog: Path):
     assert len(identical) < len(data) * 0.25, (
         f"{catalog.stem}: {len(identical)}/{len(data)} entries are the English source verbatim"
     )
+
+
+def test_right_to_left_sentences_keep_filled_in_text_whole():
+    """Arabic showed "256 MB 392 of MB": the parts of the sizes got shuffled."""
+    try:
+        i18n.set_language("ar")
+        shown = i18n.t("{done} of {total}", done="256.0 MB", total="392.0 MB")
+        assert shown.startswith("\u200f")
+        assert "\u2068256.0 MB\u2069" in shown and "\u2068392.0 MB\u2069" in shown
+        assert "\u2068" not in i18n.t('<a href="{url}">x</a>', url="https://a.example")
+        i18n.set_language("de")
+        assert "\u2068" not in i18n.t("{done} of {total}", done="1 MB", total="2 MB")
+    finally:
+        i18n.set_language("en")

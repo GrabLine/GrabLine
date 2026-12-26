@@ -778,3 +778,23 @@ def test_throughput_does_not_count_existing_bytes_of_new_active_job(db, monkeypa
     finally:
         manager._active.clear()
         manager.shutdown()
+
+
+def test_a_missing_download_folder_is_named(server: MediaServer, db: Database, tmp_path: Path):
+    """An unplugged drive read "Something went wrong inside GrabLine"."""
+    from app.core import friendly
+
+    url = server.add("/a.bin", payload(50_000, 3))
+    blocker = tmp_path / "gone"
+    blocker.write_text("not a folder")
+    manager = DownloadManager(db, settings=Settings(db))
+    try:
+        job = manager.add_url(url, blocker / "sub", filename="a.bin")
+        wait_for(lambda: _status(db, job.id) is JobStatus.FAILED)
+        failed = db.get_job(job.id)
+        assert failed is not None
+        error = failed.error
+        assert error == f"the download folder is not available: {blocker / 'sub'}"
+        assert friendly.describe(error).startswith("The download folder is not available.")
+    finally:
+        manager.shutdown()

@@ -1081,5 +1081,7 @@
   "Tools": "टूल",
   "Import, export and other tools": "इंपोर्ट, एक्सपोर्ट और अन्य टूल",
   "Active downloads": "सक्रिय डाउनलोड",
-  "Speed, last 30 seconds": "गति, पिछले 30 सेकंड"
+  "Speed, last 30 seconds": "गति, पिछले 30 सेकंड",
+  "This torrent is already in your downloads.": "यह टोरेंट पहले से आपके डाउनलोड में है।",
+  "The download folder is not available. Connect the drive, or choose another folder.": "डाउनलोड फ़ोल्डर उपलब्ध नहीं है। ड्राइव कनेक्ट करें या कोई दूसरा फ़ोल्डर चुनें।"
 }

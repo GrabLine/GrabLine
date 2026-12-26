@@ -6,7 +6,7 @@ import os
 import time
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from common import ROOT, case, digest
+from common import ROOT, case, digest, pause
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -51,7 +51,7 @@ def wait(predicate, timeout=25):
         app.processEvents()
         if predicate():
             return
-        QTest.qWait(20)
+        pause(20)
     raise TimeoutError("Queue state did not arrive")
 
 
@@ -114,7 +114,7 @@ try:
         bb = [job("b1", b), job("b2", b)]
         manager._max_concurrent_override = 4
         manager.reload_settings()
-        QTest.qWait(700)
+        pause(700)
         app.processEvents()
         assert all(db.get_job(j.id).status is JobStatus.QUEUED for j in aa + bb)
         click(card(a.name), "Resume queue")

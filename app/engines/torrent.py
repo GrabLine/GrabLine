@@ -38,6 +38,10 @@ _RATIO_TICK_SECONDS = 5.0
 #: A torrent that moved nothing for this long (a dead magnet, no seeds) stops
 #: holding a download slot. It keeps trying; others may start beside it.
 _STALLED_SECONDS = 120.0
+#: Stored as the error of a second download of a torrent that is still running
+#: (app/core/friendly.py translates it).
+ALREADY_HERE = "this torrent is already in your downloads"
+
 #: Job option: indexes of the torrent's files that were already in the folder
 #: before this job first ran. Those are the user's own and are never deleted.
 _KEEP_OPTION = "existing_files"
@@ -378,6 +382,7 @@ class TorrentSession:
         self._session: Any = None
         self._lock = threading.Lock()
         self._flush_lock = threading.Lock()
+        self._running: dict[str, int] = {}  # info-hash form -> the running job's id
         self._settings: Settings | None = None
         self._ticker: threading.Thread | None = None
         #: The manager's current global cap (schedule and polite mode applied);
@@ -468,6 +473,20 @@ class TorrentSession:
         # or resume handles that the user explicitly paused.
         params.flags &= ~(lt.torrent_flags.duplicate_is_error | lt.torrent_flags.auto_managed)
         return self.session().add_torrent(params)
+
+    def claim(self, forms: tuple[str, ...], job_id: int) -> bool:
+        """Reserve a torrent for one running job. libtorrent holds a torrent
+        once however often it is added, so a second job for it would share the
+        handle, and cancelling either one pulled it from under the other."""
+        with self._lock:
+            if any(self._running.get(form, job_id) != job_id for form in forms):
+                return False
+            self._running.update(dict.fromkeys(forms, job_id))
+            return True
+
+    def release(self, job_id: int) -> None:
+        with self._lock:
+            self._running = {k: v for k, v in self._running.items() if v != job_id}
 
     def remove(self, handle: Any, *, delete_files: bool = False) -> None:
         lt = _lt()
@@ -801,6 +820,24 @@ class TorrentDownload:
         except DownloadError as exc:
             self.db.set_job_status(self.job.id, JobStatus.FAILED, error=str(exc))
             return JobStatus.FAILED
+        info = getattr(params, "ti", None)
+        forms = _info_hashes_of(info) if info else info_hashes_from_magnet(self.job.url)
+        if not SESSION.claim(forms, self.job.id):
+            self.db.set_job_status(self.job.id, JobStatus.FAILED, error=ALREADY_HERE)
+            return JobStatus.FAILED
+        try:
+            return self._run_owned(lt, params, forms)
+        finally:
+            SESSION.release(self.job.id)
+
+    def _run_owned(self, lt: Any, params: Any, forms: tuple[str, ...]) -> JobStatus:
+        """The transfer itself, once no other running job has this torrent."""
+        for form in forms:
+            # A finished or paused job may have left the torrent in the session,
+            # still tied to that job's folder: this one goes where it was told.
+            old = SESSION.find(form)
+            if old is not None and Path(old.status().save_path) != Path(self.job.dest_dir):
+                SESSION.remove(old)
         handle = SESSION.add(params)
         self._handle = handle
         self._last_progress = time.monotonic()

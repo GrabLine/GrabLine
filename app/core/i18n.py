@@ -48,6 +48,8 @@ LANGUAGES: tuple[tuple[str, str, str], ...] = (
 #: Right-to-left languages: the app sets Qt's layout direction for these.
 _RTL_CODES = frozenset({"ar", "he", "fa", "ur"})
 
+_RLM, _FSI, _PDI = "\u200f", "\u2068", "\u2069"  # invisible direction marks
+
 _CODES = frozenset(code for code, _name, _native in LANGUAGES)
 _CATALOG_DIR = Path(__file__).resolve().parent.parent / "i18n"
 
@@ -83,6 +85,12 @@ def t(text: str, /, **params: object) -> str:
     template = _catalog.get(text, text)
     if not params:
         return template
+    if is_rtl() and "href=" not in template:
+        # Arabic and Urdu read right to left; sizes, names and links in them do
+        # not. Unmarked, "256 MB of 392 MB" was shown with its parts shuffled:
+        # start the sentence right to left and keep each filled-in text whole.
+        template = _RLM + template
+        params = {k: _FSI + v + _PDI if isinstance(v, str) else v for k, v in params.items()}
     try:
         return template.format(**params)
     except (KeyError, IndexError, ValueError):

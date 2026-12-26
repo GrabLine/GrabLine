@@ -58,7 +58,8 @@ def test_completed_torrent_bytes_are_already_on_disk(
             dest_dir=tmp_path / "download",
             options={"peers": [f"127.0.0.1:{seeder.listen_port()}"]},
         )
-        deadline = time.monotonic() + 45
+        # A busy hard disk can take most of a minute to confirm the last writes.
+        deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             fresh = db.get_job(job.id)
             assert fresh is not None

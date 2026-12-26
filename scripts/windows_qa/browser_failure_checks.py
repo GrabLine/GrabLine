@@ -71,6 +71,7 @@ for mode in os.environ.get("GRABLINE_QA_RECOVERY_MODES", "cancel,failure").split
                 gui("lastrow", target="app")
                 gui("click", target="app", label=job["filename"], control="DataItem")
                 gui("click", target="app", label="Cancel")
+                gui("click", target="app", label="Cancel the download")
             deadline = time.monotonic() + 25
             expected = "cancelled" if mode == "cancel" else "failed"
             while time.monotonic() < deadline:
@@ -82,6 +83,16 @@ for mode in os.environ.get("GRABLINE_QA_RECOVERY_MODES", "cancel,failure").split
             evidence.update(
                 app_job_id=job["id"], app_terminal_status=job["status"], app_error=job["error"]
             )
+            if mode == "cancel":
+                # The user's own cancel ends it: the browser must not start it again.
+                time.sleep(5)
+                items = command(
+                    "worker",
+                    js="async()=>await chrome.downloads.search({url:" + json.dumps(url) + "})",
+                )
+                assert not [i for i in items if i["state"] != "interrupted"], items
+                assert latest(url)["status"] == "cancelled"
+                continue
             # Restore the real fixture before Chromium resumes its retained item.
             resource = server.resources["/file.bin"]
             resource.fail_until = resource.cut_until = 0
