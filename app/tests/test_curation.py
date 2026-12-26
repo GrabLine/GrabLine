@@ -233,7 +233,8 @@ def test_inspect_youtube_is_jsless_first(monkeypatch: pytest.MonkeyPatch) -> Non
                     "url": "https://example.com/v.mp4",
                     "vcodec": "avc1",
                     "acodec": "mp4a",
-                }
+                },
+                {"format_id": "137", "height": 1080, "vcodec": "avc1", "acodec": "none"},
             ],
         }
 
@@ -400,7 +401,33 @@ def test_youtube_analysis_escalates_only_on_auth_wall(
     assert calls == [(False, False)]
 
 
-def test_inspect_retries_without_the_login_that_hides_formats(
+def test_low_quality_youtube_answer_asks_again_with_the_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """YouTube offers clients it is wary of one 360p file. That is not the
+    video's real quality list, so the challenge solver gets a turn."""
+    low = {"format_id": "18", "height": 360, "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a"}
+    high = {"format_id": "137", "height": 1080, "ext": "mp4", "vcodec": "avc1", "acodec": "none"}
+    runs: list[bool] = []
+
+    def fake_extract(url: str, *, with_runtime: bool, **kwargs: Any) -> dict[str, Any]:
+        runs.append(with_runtime)
+        if with_runtime and len(runs) > 2:
+            raise DownloadError("solver failed")
+        formats = [low, high] if with_runtime else [low]
+        return {"id": "v", "title": "T", "webpage_url": url, "formats": formats}
+
+    engine = SmartEngine()
+    monkeypatch.setattr(engine, "_extract_info", fake_extract)
+    result = engine.inspect("https://www.youtube.com/watch?v=a")
+    assert isinstance(result, MediaInfo) and runs == [False, True]
+    assert "1080p" in [option.label for option in result.options]
+    result = engine.inspect("https://www.youtube.com/watch?v=b")
+    assert isinstance(result, MediaInfo)  # low quality still beats nothing
+    assert "360p" in [option.label for option in result.options]
+
+
+def test_inspect_leaves_the_login_that_hides_formats_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A signed-in YouTube tab hands its cookie over; YouTube can answer that
@@ -427,7 +454,7 @@ def test_inspect_retries_without_the_login_that_hides_formats(
     sent = {"Cookie": "SID=1", "Referer": "https://www.youtube.com/"}
     result = engine.inspect("https://www.youtube.com/watch?v=v", headers=sent)
     assert isinstance(result, MediaInfo) and result.title == "T"
-    assert calls == [(False, sent), (False, {"Referer": "https://www.youtube.com/"})]
+    assert calls == [(False, {"Referer": "https://www.youtube.com/"})]
 
 
 def test_no_formats_is_explained_in_plain_words() -> None:
@@ -576,3 +603,43 @@ def test_height_bearing_mp4_without_codec_metadata_has_video_choices():
 def test_storyboards_never_become_downloadable_video_choices(codec):
     options = curate_formats({"formats": [{"height": 1080, "ext": "mhtml", "vcodec": codec}]})
     assert not any(o.kind == "video" for o in options)
+
+
+def test_quick_youtube_lookup_gives_up_on_a_frozen_connection_but_not_a_slow_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yt_dlp
+
+    timeouts: list[float] = []
+
+    class FakeYDL:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            self.opts = opts
+
+        def __enter__(self) -> FakeYDL:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def extract_info(self, url: str, download: bool) -> dict[str, Any]:
+            timeouts.append(self.opts["socket_timeout"])
+            if self.opts["socket_timeout"] < 20:
+                raise yt_dlp.utils.DownloadError("Unable to download webpage: read timed out")
+            return {"id": "v", "title": "T"}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    monkeypatch.setattr("app.engines.smart._seed_handoff_cookies", lambda *a, **k: None)
+    common: dict[str, Any] = {
+        "with_runtime": False,
+        "use_session": False,
+        "session_browser": "chrome",
+        "proxy": None,
+        "force_generic": False,
+    }
+    engine = SmartEngine()
+    assert engine._extract_info("https://youtu.be/v", **common)["id"] == "v"
+    assert timeouts == [4, 20]
+    timeouts.clear()
+    engine._extract_info("https://vimeo.com/1", **common)
+    assert timeouts == [20]  # other sites may simply be slow to answer

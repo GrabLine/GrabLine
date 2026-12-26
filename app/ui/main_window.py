@@ -2318,6 +2318,7 @@ class MainWindow(QMainWindow):
                     session_browser=self.settings.session_browser or None,
                     headers=hdrs,
                     insecure=insecure or self.settings.insecure_ssl,
+                    quality_first=self.settings.video_hq_first,
                 )
                 return
             # Not a single video after all - hand it back to the full router.
@@ -2478,6 +2479,7 @@ class MainWindow(QMainWindow):
                 session_browser=self.settings.session_browser or None,
                 headers=headers,
                 insecure=insecure or self.settings.insecure_ssl,
+                quality_first=self.settings.video_hq_first,
             )
         dest = self._ask_dest()
         if dest is None:
