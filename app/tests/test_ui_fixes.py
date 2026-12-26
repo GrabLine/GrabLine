@@ -25,7 +25,7 @@ from app.core.models import AUTO_QUEUE, Job, JobStatus
 from app.core.settings import Settings
 from app.db.database import Database
 from app.tests.qt_app import ensure_app
-from app.ui import design, theme
+from app.ui import components, design, theme
 from app.ui.main_window import _COL_NAME, _COL_SIZE, _COL_SPEED, MainWindow
 from app.ui.power_countdown import PowerCountdown
 from app.ui.settings_view import SettingsView
@@ -216,6 +216,37 @@ def test_the_toolbar_names_its_buttons_when_there_is_room(themed: None, window: 
     window.resize(window.minimumSize())
     ensure_app().processEvents()
     assert any(not button.text().strip() for button, _label in window._toolbar_labels)
+
+
+def test_the_sidebar_names_its_pages_when_there_is_room(themed: None, window: MainWindow):
+    window.show()
+    window.resize(1200, 700)
+    ensure_app().processEvents()
+    assert all(button.text().strip() for button in window._nav.values())
+    window.resize(window.minimumSize())
+    ensure_app().processEvents()
+    assert not any(button.text().strip() for button in window._nav.values())
+    assert all(button.toolTip() for button in window._nav.values())
+
+
+def test_an_empty_list_offers_ways_to_download(window: MainWindow, db: Database, tmp_path: Path):
+    window.show()
+    window.refresh()
+    assert not window._ways.isHidden() and window._no_match.isHidden()
+    db.create_job("https://example.invalid/a.iso", str(tmp_path), "a.iso")
+    window.refresh()
+    assert window._ways.isHidden() and window._no_match.isHidden()
+    window.search_box.setText("nothing like this")
+    assert not window._no_match.isHidden()
+    window.search_box.clear()
+    assert window._no_match.isHidden()
+
+
+def test_a_label_really_gets_the_size_it_asks_for(themed: None):
+    """The stylesheet's global font size used to override every heading."""
+    heading = components.role_label("Heading", "strong", size=design.FONT["h1"])
+    heading.ensurePolished()
+    assert heading.font().pointSize() == design.FONT["h1"]
 
 
 def test_a_tray_click_brings_back_a_minimized_window(window: MainWindow):
@@ -441,6 +472,7 @@ def test_german_captions_have_room(db: Database, monkeypatch):
     try:
         window = MainWindow(manager, settings)
         try:
+            window.resize(1300, 700)  # wide enough for every column
             window.show()
             ensure_app().processEvents()
             header = window.table.horizontalHeader()

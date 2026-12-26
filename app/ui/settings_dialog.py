@@ -740,7 +740,7 @@ class SettingsDialog(chrome.Dialog):
         cloud_layout.addWidget(
             _note(
                 "Paste an sftp, ftp, ftps, scp, s3, or webdav address, or a public Drive, "
-                "Dropbox, OneDrive, or Nextcloud share link into Add URL."
+                "Dropbox, OneDrive, or Nextcloud share link into Add a link."
             )
         )
         accounts_row = QHBoxLayout()
@@ -1184,11 +1184,9 @@ class SettingsDialog(chrome.Dialog):
         head.addWidget(components.app_logo(44))
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        name_label = components.role_label("GrabLine", "strong")
-        font = name_label.font()
-        font.setPointSize(font.pointSize() + 5)
-        font.setBold(True)
-        name_label.setFont(font)
+        name_label = components.role_label(
+            "GrabLine", "strong", size=design.FONT["display"], bold=True
+        )
         title_box.addWidget(name_label)
         title_box.addWidget(
             components.role_label(t("Version {version}", version=__version__), "muted")

@@ -781,6 +781,56 @@ def recall_info(
         return copy.deepcopy(hit[1])
 
 
+#: Analyses running now, so a download confirmed before its panel filled in
+#: takes that answer instead of asking the site a second time.
+_info_inflight: dict[tuple[str, str, bool], threading.Event] = {}
+
+
+def await_info(
+    url: str,
+    proxy: str | None = None,
+    *,
+    insecure: bool = False,
+    stop: threading.Event | None = None,
+) -> dict[str, Any] | None:
+    """``recall_info``, first waiting for an analysis of ``url`` still running."""
+    with _info_lock:
+        running = _info_inflight.get((url, proxy or "", insecure))
+    while running is not None and not running.wait(0.1):
+        if stop is not None and stop.is_set():
+            return None
+    return recall_info(url, proxy, insecure=insecure)
+
+
+#: Skips YouTube's stream playlists, which list the same formats again and cost
+#: one to two seconds. Only for requests without the challenge solver.
+_QUICK_YOUTUBE_ARGS = {"youtube": {"skip": ["hls", "dash"]}}
+
+
+#: Seconds without an answer before the quick YouTube lookup reconnects (yt-dlp
+#: retries three times). Some connections freeze for ten seconds while a fresh
+#: one answers at once; waiting the usual 20 made a two-second lookup take 12.
+_QUICK_TIMEOUT = 4
+
+
+def _timed_out(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker in lowered for marker in ("timed out", "timeout", "unexpected_eof"))
+
+
+def has_full_quality(info: dict[str, Any] | None) -> bool:
+    """False when YouTube answered with its low-quality combined file only,
+    which it does to clients it is wary of. Other sites are taken as they are."""
+    if info is None:
+        return False
+    if not needs_js_runtime(str(info.get("webpage_url") or "")):
+        return True
+    return any(
+        f.get("vcodec") not in (None, "none") and f.get("acodec") == "none"
+        for f in info.get("formats") or ()
+    )
+
+
 def _ready_key(url: str, proxy: str | None, insecure: bool = False) -> tuple[str, str, bool]:
     return (url, proxy or "", insecure)
 
@@ -872,12 +922,16 @@ def prefetch_download_ready(
     session_browser: str | None = None,
     headers: dict[str, str] | None = None,
     insecure: bool = False,
+    quality_first: bool = False,
 ) -> None:
     """Start a background download-shaped extract for ``url`` (idempotent).
 
-    Matches SmartDownload's YouTube policy: cookies + JS runtime when a browser
-    profile exists. Safe to call from the GUI thread; work runs off-thread.
+    Not needed when the analysis just made can be downloaded from as it is,
+    which is the normal case; ``quality_first`` downloads never use it. Safe to
+    call from the GUI thread; work runs off-thread.
     """
+    if not quality_first and has_full_quality(recall_info(url, proxy, insecure=insecure)):
+        return
     key = _ready_key(url, proxy, insecure)
     with _ready_lock:
         hit = _ready_cache.get(key)
@@ -1133,6 +1187,17 @@ class SmartEngine:
         when no site extractor claims the URL - the last-resort path for media
         embedded in pages yt-dlp has no dedicated support for.
         """
+        # A login makes YouTube demand the challenge solver, so the quick first
+        # look leaves the browser's cookie out; the retries below bring it back.
+        first_headers = (
+            _without_cookie(headers)
+            if needs_js_runtime(url) and not use_session and _has_cookie(headers)
+            else headers
+        )
+        key = (url, proxy or "", insecure)
+        running = threading.Event()
+        with _info_lock:
+            _info_inflight[key] = running
         try:
             info = self._extract_info(
                 url,
@@ -1141,7 +1206,7 @@ class SmartEngine:
                 session_browser=session_browser,
                 proxy=proxy,
                 force_generic=force_generic,
-                headers=headers,
+                headers=first_headers,
                 insecure=insecure,
             )
         except DownloadError as exc:
@@ -1151,11 +1216,7 @@ class SmartEngine:
             # YouTube hides a public video's formats from some signed-in
             # requests. The login (ours, or the cookie the browser extension
             # sent along) is only a help for gated videos: ask without it.
-            if (
-                needs_js_runtime(url)
-                and _formats_missing(raw)
-                and (use_session or _has_cookie(headers))
-            ):
+            if needs_js_runtime(url) and _formats_missing(raw) and use_session:
                 log.info("analysis of %s got no formats with a login; retrying without", url)
                 return self._inspect_uncached(
                     url,
@@ -1198,7 +1259,7 @@ class SmartEngine:
                         session_browser=session_browser,
                         proxy=proxy,
                         force_generic=force_generic,
-                        headers=headers,
+                        headers=headers if want_login else first_headers,
                         insecure=insecure,
                     )
                 except DownloadError as retry_exc:
@@ -1216,23 +1277,37 @@ class SmartEngine:
                         )
                     else:
                         raise
+        finally:
+            with _info_lock:
+                if _info_inflight.get(key) is running:
+                    del _info_inflight[key]
+            running.set()
         result = self._parse_inspected(
             url, info, use_session=use_session, session_browser=session_browser, proxy=proxy
         )
-        if isinstance(result, MediaInfo) and not result.options and not use_session:
-            # Degraded jsless answer (e.g. storyboard images only): one retry
-            # with the runtime before reporting there's nothing to download.
-            log.info("jsless analysis of %s found no formats; retrying with a runtime", url)
-            info = self._extract_info(
-                url,
-                with_runtime=True,
-                use_session=use_session,
-                session_browser=session_browser,
-                proxy=proxy,
-                force_generic=force_generic,
-                headers=headers,
-                insecure=insecure,
-            )
+        if (
+            isinstance(result, MediaInfo)
+            and not use_session
+            and (not result.options or (info.get("formats") and not has_full_quality(info)))
+        ):
+            # Degraded jsless answer (e.g. storyboard images only, or YouTube's
+            # low-quality file): one retry with the runtime before settling.
+            log.info("jsless analysis of %s came back incomplete; retrying with a runtime", url)
+            try:
+                info = self._extract_info(
+                    url,
+                    with_runtime=True,
+                    use_session=use_session,
+                    session_browser=session_browser,
+                    proxy=proxy,
+                    force_generic=force_generic,
+                    headers=first_headers,
+                    insecure=insecure,
+                )
+            except DownloadError:
+                if not result.options:
+                    raise
+                return result  # low quality still beats nothing
             result = self._parse_inspected(
                 url, info, use_session=use_session, session_browser=session_browser, proxy=proxy
             )
@@ -1291,6 +1366,7 @@ class SmartEngine:
         force_generic: bool,
         headers: dict[str, str] | None = None,
         insecure: bool = False,
+        patient: bool = False,
     ) -> dict[str, Any]:
         """One yt-dlp metadata extraction. ``noplaylist`` keeps watch-URLs-
         with-a-list-param as single videos; pure playlist URLs still come back
@@ -1320,6 +1396,10 @@ class SmartEngine:
                 opts["remote_components"] = ["ejs:github"]
         if use_session:
             opts["cookiesfrombrowser"] = (session_browser,)
+        if needs_js_runtime(url) and not with_runtime and not use_session:
+            opts["extractor_args"] = _QUICK_YOUTUBE_ARGS
+            if not patient:
+                opts["socket_timeout"] = _QUICK_TIMEOUT
         if proxy:
             opts["proxy"] = proxy
         # The browser handoff's Referer/Cookie/User-Agent, so a gated video
@@ -1332,6 +1412,19 @@ class SmartEngine:
                 _seed_handoff_cookies(ydl, headers, url, has_cookie_source=use_session)
                 info = ydl.extract_info(url, download=False)
         except yt_dlp.utils.DownloadError as exc:
+            if opts["socket_timeout"] == _QUICK_TIMEOUT and _timed_out(str(exc)):
+                # Not a frozen connection but a slow one: give it the usual time.
+                return self._extract_info(
+                    url,
+                    with_runtime=with_runtime,
+                    use_session=use_session,
+                    session_browser=session_browser,
+                    proxy=proxy,
+                    force_generic=force_generic,
+                    headers=headers,
+                    insecure=insecure,
+                    patient=True,
+                )
             # Keep the raw message on __cause__ so callers can still match
             # auth/runtime markers after we surface a friendly sentence.
             raise DownloadError(friendly_error(str(exc))) from exc
@@ -1569,6 +1662,8 @@ class SmartDownload:
         #: Set once a login turned out to hide the formats: the cookie from the
         #: browser handoff then stays out of the retry as well.
         self._without_login = False
+        #: On during the first YouTube attempt, which uses neither login nor solver.
+        self._quick = False
         #: Which thread is running this download, so pause/cancel can reach the
         #: FFmpeg it spawned without touching another job's.
         self._worker_thread: int | None = None
@@ -1688,6 +1783,8 @@ class SmartDownload:
             name, path = self._js_runtime
             ydl_opts["js_runtimes"] = {name: {"path": path}}
             ydl_opts["remote_components"] = ["ejs:github"]
+        if self._quick:
+            ydl_opts["extractor_args"] = _QUICK_YOUTUBE_ARGS
         if self.ratelimit:
             ydl_opts["ratelimit"] = float(self.ratelimit)
         # Read in small steps: the speed caps are applied between reads, and
@@ -1918,7 +2015,7 @@ class SmartDownload:
     def _session_headers(self) -> Any:
         """The browser handoff's headers, without its login once that hurt."""
         headers = self.job.options.get("http_headers")
-        return _without_cookie(headers) if self._without_login else headers
+        return _without_cookie(headers) if self._without_login or self._quick else headers
 
     def _download(self, *, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
         import yt_dlp
@@ -1943,7 +2040,11 @@ class SmartDownload:
             and not with_runtime
             and not self.job.options.get("hq_first")
         ):
-            cached = recall_info(self.job.url, self.proxy, insecure=self.insecure)
+            cached = await_info(
+                self.job.url, self.proxy, insecure=self.insecure, stop=self._stop_event
+            )
+        if self._quick and cached is not None and not has_full_quality(cached):
+            raise yt_dlp.utils.DownloadError("n challenge: only the low-quality file was offered")
         if cached is not None:
             log.info("job %s: downloading from the cached analysis", self.job.id)
             try:
@@ -1980,11 +2081,11 @@ class SmartDownload:
     def _download_smart(self) -> dict[str, Any]:
         """Start the transfer as soon as the site allows, escalate on failure.
 
-        Non-YouTube sites prefer a cookie-free, jsless first attempt. YouTube
-        downloads enable a JS runtime up front for challenge solving, whether
-        or not a browser profile exists, matching download-ready prefetch.
-        When available, browser cookies are also used for gated videos.
-        Quality-first enables the runtime up front on other sites as well.
+        The first attempt is cookie-free and jsless on every site, so it can
+        start from the analysis already made. YouTube serves the same formats
+        at the same speed that way; when it refuses, the next attempt brings
+        the JS runtime and, when available, the browser's cookies.
+        Quality-first skips the quick attempt and enables the runtime up front.
         """
         import yt_dlp
 
@@ -1996,8 +2097,28 @@ class SmartDownload:
         if self._wants_ffmpeg():
             self._ensure_ffmpeg()
 
-        # Public YouTube streams also require challenge solving; browser availability
-        # must not decide whether downloads get usable, unthrottled format URLs.
+        if (
+            needs_js_runtime(self.job.url)
+            and not self.job.options.get("hq_first")
+            and not self.job.options.get("cookie_file")
+        ):
+            self._quick = True
+            try:
+                return self._download(with_cookies=False, with_runtime=False)
+            except yt_dlp.utils.DownloadError as refusal:
+                message = str(refusal)
+                helped = (
+                    _looks_like_auth_wall(message)
+                    or _runtime_might_help(message)
+                    or _formats_missing(message)
+                )
+                if self._stop_event.is_set() or not helped:
+                    raise
+                log.info("job %s: the quick start was refused (%s)", self.job.id, message)
+            finally:
+                self._quick = False
+
+        # The solver is wanted whether or not a browser is there to log in with.
         runtime_first = bool(self.job.options.get("hq_first"))
         # Use an available browser profile for YouTube auth walls. Runtime
         # provisioning below is independent of whether cookies are available.

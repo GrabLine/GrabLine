@@ -75,7 +75,7 @@ class DashboardView(QWidget):
                     ("average", t("Average"), False),
                     ("peak", t("Peak"), False),
                     ("eta", t("ETA (all)"), False),
-                    ("active", t("Active"), False),
+                    ("active", t("Active downloads"), False),
                 ]
             )
         )
@@ -212,7 +212,7 @@ class DashboardView(QWidget):
         self._tiles["average"].set_value(motion.fmt_speed(reading.average) or "0 B/s")
         self._tiles["peak"].set_value(motion.fmt_speed(reading.peak) or "0 B/s")
         self._tiles["eta"].set_value(motion.fmt_eta(reading.eta_seconds) or "-")
-        self._tiles["active"].set_value(str(active), t("downloads"))
+        self._tiles["active"].set_value(str(active))
 
         system = self._system.sample()
         self.g_download.push([reading.current])
@@ -264,7 +264,7 @@ class DashboardView(QWidget):
         self._tiles["week"].set_value(human_bytes(totals["week"]))
         self._tiles["month"].set_value(human_bytes(totals["month"]))
         self._tiles["lifetime"].set_value(human_bytes(totals["lifetime"]))
-        self._tiles["files"].set_value(f"{totals['files']:,}", t("total"))
+        self._tiles["files"].set_value(f"{totals['files']:,}")
 
         if vpn:
             self._vpn.setText(

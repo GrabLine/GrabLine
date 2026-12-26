@@ -1387,7 +1387,18 @@ def test_pause_resume_toolbar_accessible_name_follows_action(db: Database, tmp_p
         assert not window._toggle_btn.isEnabled()
         window.table.clearSelection()
         window._update_toggle_button()
+        # Nothing selected: the button speaks for the whole list, and the
+        # actions that need a selection are out of the way.
+        assert not window._toggle_btn.isEnabled()  # one finished file: nothing to do
+        assert window._cancel_btn.isHidden() and window._delete_btn.isHidden()
+        db.set_job_status(job.id, JobStatus.PAUSED)
+        window.refresh()
         assert window._toggle_btn.isEnabled()
+        assert window._toggle_btn.accessibleName() == "Resume all"
+        window._toggle_btn.click()
+        queued = db.get_job(job.id)
+        assert queued is not None and queued.status is JobStatus.QUEUED
+        assert window._toggle_btn.accessibleName() == "Pause all"
     finally:
         window.shutdown()
         manager.shutdown()

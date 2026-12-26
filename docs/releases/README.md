@@ -2,9 +2,8 @@
 
 ## Current version
 
-**[GrabLine 1.33.2](1.33.2.md)** is a large fix release: safer files and
-downloads, working FFmpeg installs, clearer pickers and settings, and sizes that match
-GrabLine for Android.
+**[GrabLine 1.34.0](1.34.0.md)** starts videos much sooner and names the buttons in
+the sidebar and toolbar.
 
 Get packages from the [latest GitHub release](https://github.com/GrabLine/GrabLine/releases/latest).
 Downloads and tags are kept from 1.32.15 onwards. Those of older versions were
@@ -15,12 +14,12 @@ fixes.
 
 | Version | Version | Version |
 | --- | --- | --- |
-| [1.33.1](1.33.1.md) | [1.33.0](1.33.0.md) | [1.32.15](1.32.15.md) |
-| [1.32.14](1.32.14.md) | [1.32.13](1.32.13.md) | [1.32.12](1.32.12.md) |
-| [1.32.11](1.32.11.md) | [1.32.10](1.32.10.md) | [1.32.9](1.32.9.md) |
-| [1.32.8](1.32.8.md) | [1.32.7](1.32.7.md) | [1.32.6](1.32.6.md) |
-| [1.32.5](1.32.5.md) | [1.32.4](1.32.4.md) | [1.32.3](1.32.3.md) |
-| [1.32.2](1.32.2.md) | [1.32.1](1.32.1.md) |  |
+| [1.33.2](1.33.2.md) | [1.33.1](1.33.1.md) | [1.33.0](1.33.0.md) |
+| [1.32.15](1.32.15.md) | [1.32.14](1.32.14.md) | [1.32.13](1.32.13.md) |
+| [1.32.12](1.32.12.md) | [1.32.11](1.32.11.md) | [1.32.10](1.32.10.md) |
+| [1.32.9](1.32.9.md) | [1.32.8](1.32.8.md) | [1.32.7](1.32.7.md) |
+| [1.32.6](1.32.6.md) | [1.32.5](1.32.5.md) | [1.32.4](1.32.4.md) |
+| [1.32.3](1.32.3.md) | [1.32.2](1.32.2.md) | [1.32.1](1.32.1.md) |
 
 Historical claims, counts and measurements describe their original revisions.
 Use [Testing](../testing.md) for the latest recorded verification scope and
