@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -123,6 +124,7 @@ from app.ui.cloud_dialog import CloudFolderDialog, prompt_cloud_url
 from app.ui.dashboard_view import DashboardView
 from app.ui.detail_drawer import DetailDrawer
 from app.ui.dupes_dialog import DupesDialog
+from app.ui.empty_state import WaysToDownload
 from app.ui.format import human_bytes, plain_tooltip
 from app.ui.gallery_panel import GalleryPanel
 from app.ui.gif_dialog import GifDialog
@@ -138,8 +140,16 @@ from app.ui.torrent_dialog import AddTorrentDialog, CreateTorrentDialog
 
 log = logging.getLogger(__name__)
 
+
+def _ltr(text: str) -> str:
+    """Keep "4.9 MB/s" in that order inside a right-to-left list."""
+    return f"\u200e{text}" if text and QApplication.isRightToLeft() else text
+
+
 #: Table columns: an icon, name, size, progress, speed, ETA, status.
 _COLUMNS = (N_(""), N_("Name"), N_("Size"), N_("Progress"), N_("Speed"), N_("ETA"), N_("Status"))
+#: Window width from which the sidebar shows the pages' names.
+_SIDEBAR_NAMES_FROM = 1000
 _COL_ICON, _COL_NAME, _COL_SIZE, _COL_PROGRESS, _COL_SPEED, _COL_ETA, _COL_STATUS = range(7)
 _VIDEO_SUFFIXES = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
 
@@ -227,6 +237,7 @@ class MainWindow(QMainWindow):
         self._retintable: list[components.IconButton | components.SidebarButton] = []
         self._nav: dict[str, components.SidebarButton] = {}
         self._progress_bars: dict[int, motion.SmoothProgressBar] = {}
+        self._percents: dict[int, QLabel] = {}
         self._pills: dict[int, components.StatusPill] = {}
         self._status_width_dirty = True
         #: job id -> the icon state each row currently shows, so the poll can
@@ -281,7 +292,7 @@ class MainWindow(QMainWindow):
         self._link_service: Any = None
         self._start_remote_service()
 
-        # Shell: a 48px icon rail on the left, the stacked content on the right.
+        # Shell: the sidebar on the left, the stacked content on the right.
         self._pages = QStackedWidget()
         self._pages.addWidget(self._build_downloads_page())  # index 0
         # The Dashboard is built now, not on demand: its sampler is what gives
@@ -387,14 +398,12 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("Sidebar")
-        bar.setFixedWidth(48)
+        self._sidebar = bar
         lay = QVBoxLayout(bar)
         lay.setContentsMargins(5, 10, 5, 10)
         lay.setSpacing(2)
-        lay.setAlignment(Qt.AlignmentFlag.AlignHCenter)
 
-        # The rail is pure navigation now that every tool lives on the
-        # downloads toolbar. Settings takes the slot the Tools page held.
+        # Pure navigation: every tool lives on the downloads toolbar.
         nav = (
             ("downloads", "download", t("Downloads"), lambda: self._switch_view("downloads")),
             ("dashboard", "dashboard", t("Dashboard"), lambda: self._switch_view("dashboard")),
@@ -409,11 +418,23 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(handler)
             self._nav[key] = btn
             self._retintable.append(btn)
-            lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
+            lay.addWidget(btn)
         self._nav["downloads"].set_active(True)
 
         lay.addStretch(1)
+        self._fit_sidebar()
         return bar
+
+    def _fit_sidebar(self) -> None:
+        """Named pages when there is room, an icon rail when there is not."""
+        expanded = self.width() >= _SIDEBAR_NAMES_FROM
+        widest = 0
+        for btn in self._nav.values():
+            if btn.is_expanded() != expanded:
+                btn.set_expanded(expanded)
+            widest = max(widest, btn.sizeHint().width())
+        # Longer names in some languages get the room they need, within reason.
+        self._sidebar.setFixedWidth(min(220, max(164, widest + 16)) if expanded else 48)
 
     def _build_downloads_page(self) -> QWidget:
         page = QWidget()
@@ -587,40 +608,48 @@ class MainWindow(QMainWindow):
             rank: int,
             *,
             danger: bool = False,
-        ) -> None:
+        ) -> components.IconButton:
             btn = components.IconButton(icon_name, danger=danger, tooltip=tip)
             btn.clicked.connect(handler)
             self._retintable.append(btn)
             labels[btn] = (rank, label)
             lay.addWidget(btn)
+            return btn
 
         def add_menu_btn(
-            icon_name: str, tip: str, items: tuple[tuple[str, object], ...], rank: int
+            icon_name: str,
+            label: str,
+            tip: str,
+            items: tuple[tuple[str, object] | None, ...],
+            rank: int,
         ) -> None:
             btn = components.IconButton(icon_name, tooltip=tip)
-            labels[btn] = (rank, tip)
+            labels[btn] = (rank, label)
             menu = QMenu(btn)
-            for label, handler in items:
-                menu.addAction(label).triggered.connect(handler)
+            for item in items:
+                if item is None:
+                    menu.addSeparator()
+                else:
+                    menu.addAction(item[0]).triggered.connect(item[1])
             btn.clicked.connect(lambda: menu.exec(btn.mapToGlobal(QPoint(0, btn.height()))))
             self._retintable.append(btn)
             lay.addWidget(btn)
 
-        # The one labeled, primary action. Everything else is an icon with a
-        # tooltip, grouped by separators, so the whole toolbar fits one row.
-        add_url = QPushButton("  " + t("Add URL"))
-        add_url.setProperty("accent", "true")
-        add_url.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_url.setIcon(icons.svg_icon("add", theme.current().accent_on))
-        add_url.setIconSize(QSize(16, 16))
-        add_url.setToolTip(t("Add a download from a URL"))
-        add_url.setAccessibleName(t("Add URL"))
-        self._add_button = add_url
-        add_url.clicked.connect(self._add_url)
-        lay.addWidget(add_url)
-        # All torrent actions live under one dropdown, next to the cloud button.
+        # Left: ways to add. Then the actions for what is in the list. Rarely
+        # used tools share one named menu, so nothing here is a mystery icon.
+        add_link = QPushButton("  " + t("Add a link"))
+        add_link.setProperty("accent", "true")
+        add_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_link.setIcon(icons.svg_icon("add", theme.current().accent_on))
+        add_link.setIconSize(QSize(16, 16))
+        add_link.setToolTip(t("Add a download from a URL"))
+        add_link.setAccessibleName(t("Add a link"))
+        self._add_button = add_link
+        add_link.clicked.connect(self._add_url)
+        lay.addWidget(add_link)
         add_menu_btn(
             "torrent",
+            t("Torrent"),
             t("Torrent"),
             (
                 (t("Add torrent…"), self._add_torrent_file),
@@ -631,41 +660,39 @@ class MainWindow(QMainWindow):
             4,
         )
         add_btn("cloud", self._add_cloud, t("Add a cloud download"), t("Cloud"), 5)
-
-        lay.addWidget(self._sep())
         add_menu_btn(
-            "import",
-            t("Import"),
-            ((t("Import links…"), self._import_links), (t("Import list…"), self._import_list)),
-            7,
+            "tools",
+            t("Tools"),
+            t("Import, export and other tools"),
+            (
+                (t("Import links…"), self._import_links),
+                (t("Import list…"), self._import_list),
+                (t("Export list"), self._export_list),
+                None,
+                (t("Grab site"), self._grab_site),
+                (t("Inspect URL"), self._inspect_url_prompt),
+                (t("Find duplicate files"), self._find_duplicates),
+                None,
+                (t("Open downloads folder"), self._open_folder),
+            ),
+            6,
         )
-        add_btn("export", self._export_list, t("Export list"), t("Export"), 8)
 
         lay.addWidget(self._sep())
-        add_btn("globe", self._grab_site, t("Grab site"), t("Grab site"), 9)
-        add_btn("inspect", self._inspect_url_prompt, t("Inspect URL"), t("Inspect URL"), 10)
-        add_btn(
-            "duplicate",
-            self._find_duplicates,
-            t("Find duplicate files"),
-            t("Find duplicate files"),
-            11,
-        )
-
-        lay.addWidget(self._sep())
-        # One button that flips between pause and resume for the selection - it
-        # shows Pause while something is running, Resume once it's paused. Its
-        # icon/tooltip are refreshed by _update_toggle_button on every tick.
-        self._toggle_btn = components.IconButton("pause", tooltip=t("Pause"))
-        self._toggle_btn.clicked.connect(self._toggle_selected)
+        # One button that flips between pause and resume: for the selection
+        # when there is one, else for the whole list. Refreshed on every tick.
+        self._toggle_btn = components.IconButton("pause", tooltip=t("Pause all"))
+        self._toggle_btn.clicked.connect(self._toggle_from_toolbar)
         self._retintable.append(self._toggle_btn)
-        labels[self._toggle_btn] = (1, t("Pause"))
+        labels[self._toggle_btn] = (1, t("Pause all"))
         lay.addWidget(self._toggle_btn)
-        add_btn("cancel", self._cancel_selected, t("Cancel"), t("Cancel"), 2)
-        add_btn("trash", self._remove_selected, t("Delete from list"), t("Delete"), 3, danger=True)
-
-        lay.addWidget(self._sep())
-        add_btn("folder", self._open_folder, t("Open downloads folder"), t("Folder"), 6)
+        # These act on a selection, so they only appear with one.
+        self._cancel_btn = add_btn("cancel", self._cancel_selected, t("Cancel"), t("Cancel"), 2)
+        self._delete_btn = add_btn(
+            "trash", self._remove_selected, t("Delete from list"), t("Delete"), 3, danger=True
+        )
+        self._cancel_btn.hide()
+        self._delete_btn.hide()
         lay.addStretch(1)
         self._toolbar_labels = [
             (btn, label) for btn, (_rank, label) in sorted(labels.items(), key=lambda i: i[1][0])
@@ -678,7 +705,7 @@ class MainWindow(QMainWindow):
         # overlaps itself at the minimum window width.
         self.search_box.setMinimumWidth(96)
         self.search_box.setMaximumWidth(210)
-        self.search_box.textChanged.connect(lambda _t: self._apply_filter())
+        self.search_box.textChanged.connect(lambda _t: self._refilter())
         lay.addWidget(self.search_box)
         lay.addWidget(self._sep())
 
@@ -710,7 +737,7 @@ class MainWindow(QMainWindow):
         for button, _label in self._toolbar_labels:
             button.show_label("")
         # On a small screen the graph goes first, then the main button's label.
-        room = self.width() - 48  # the sidebar's share
+        room = self.width() - self._sidebar.width()
         self.speed_line.setVisible(True)
         self._show_add_label(True)
         if self._toolbar_width() > room:
@@ -721,6 +748,9 @@ class MainWindow(QMainWindow):
         spare = room - self._toolbar_width() - 70
         for button, label in self._toolbar_labels:
             text = button.toolTip() if button is self._toggle_btn else label
+            if button.isHidden():
+                button.show_label(text)  # ready for when it appears
+                continue
             extra = button.width_with(text) - button.width_with("")
             if extra > spare:
                 break
@@ -735,7 +765,7 @@ class MainWindow(QMainWindow):
 
     def _show_add_label(self, shown: bool) -> None:
         button = self._add_button
-        button.setText("  " + t("Add URL") if shown else "")
+        button.setText("  " + t("Add a link") if shown else "")
         # Never clip its label when the window narrows, in any language.
         button.ensurePolished()
         button.setMinimumWidth(button.sizeHint().width())
@@ -743,6 +773,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if event.size().width() != event.oldSize().width():
+            self._fit_sidebar()
             self._fit_toolbar()
 
     def _sep(self) -> QFrame:
@@ -806,7 +837,11 @@ class MainWindow(QMainWindow):
     def _set_filter(self, key: str) -> None:
         self._filter = key
         self._style_filter_buttons()
+        self._refilter()
+
+    def _refilter(self) -> None:
         self._apply_filter()
+        self._place_empty_state()
 
     def _build_table(self) -> QWidget:
         self.table = _DownloadsTable(0, len(_COLUMNS), self)
@@ -821,14 +856,14 @@ class MainWindow(QMainWindow):
         self.table.cellDoubleClicked.connect(self._open_row)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         header = self.table.horizontalHeader()
         header.setHighlightSections(False)
         header.setSectionsClickable(True)
         header.sectionClicked.connect(self._sort_by)
         self.table.setColumnWidth(_COL_ICON, 30)
         self.table.setColumnWidth(_COL_SIZE, 92)
-        self.table.setColumnWidth(_COL_PROGRESS, 150)
+        self.table.setColumnWidth(_COL_PROGRESS, 170)
         self.table.setColumnWidth(_COL_SPEED, 100)
         self.table.setColumnWidth(_COL_ETA, 84)
         self.table.setColumnWidth(_COL_STATUS, 160)
@@ -851,22 +886,37 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QHeaderView
 
         header.setSectionResizeMode(_COL_NAME, QHeaderView.ResizeMode.Stretch)
-        # The empty state: one quiet line naming the action that exists,
-        # instead of a bare surface. Purely visual; hidden once rows appear.
-        self._empty_label = components.role_label(
-            t("Nothing here yet. Paste a link or press Add URL."), "muted"
-        )
-        self._empty_label.setParent(self.table.viewport())
-        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_label.hide()
+        # An empty list explains how to fill it; a filter or a search that
+        # matches nothing says so.
+        self._ways = WaysToDownload(self._add_url, self.open_setup, self.table.viewport())
+        self._ways.hide()
+        self._no_match = components.role_label(t("No downloads match."), "muted")
+        self._no_match.setParent(self.table.viewport())
+        self._no_match.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._no_match.hide()
         self._apply_table_prefs()
         self.table.resized.connect(self._apply_table_prefs)
+        self.table.resized.connect(self._place_empty_state)
         return self.table
+
+    def _place_empty_state(self) -> None:
+        """Show the right message over a table with nothing to show in it."""
+        area = self.table.viewport().rect()
+        empty = not self._row_job_ids
+        # Column captions over no columns are noise.
+        self.table.horizontalHeader().setVisible(not empty)
+        self._ways.setVisible(empty)
+        if empty:
+            self._ways.setGeometry(area)
+            self._ways.fit(area.height())
+        hidden = all(self.table.isRowHidden(row) for row in range(self.table.rowCount()))
+        self._no_match.setVisible(not empty and hidden)
+        self._no_match.setGeometry(area)
 
     def _apply_table_prefs(self) -> None:
         """Appearance prefs: row density and which columns are visible."""
         compact = self.settings.ui_density == "compact"
-        self.table.verticalHeader().setDefaultSectionSize(26 if compact else 34)
+        self.table.verticalHeader().setDefaultSectionSize(26 if compact else 36)
         hidden = set(self.settings.hidden_columns)
         toggles = {
             "size": _COL_SIZE,
@@ -875,12 +925,16 @@ class MainWindow(QMainWindow):
             "eta": _COL_ETA,
             "status": _COL_STATUS,
         }
-        narrow = self.table.viewport().width() < 700
+        width = self.table.viewport().width()
+        narrow = width < 800
+        # Beside the drawer in a small window: names matter more than speeds.
+        tight = width < 640
+        dropped = {"size", "eta", "speed"} if tight else {"size", "eta"} if narrow else set()
         # Secondary values remain in the detail drawer. Reserve readable room
         # for the name, progress, speed and status instead of scrolling them off.
         for key, column in toggles.items():
-            self.table.setColumnHidden(column, key in hidden or (narrow and key in {"size", "eta"}))
-        self.table.setColumnWidth(_COL_PROGRESS, 80 if narrow else 150)
+            self.table.setColumnHidden(column, key in hidden or key in dropped)
+        self.table.setColumnWidth(_COL_PROGRESS, 116 if tight else 120 if narrow else 170)
         self.table.setColumnWidth(
             _COL_SPEED, max(90 if narrow else 100, self._header_width(_COL_SPEED))
         )
@@ -945,7 +999,8 @@ class MainWindow(QMainWindow):
             ),
             default=160,
         )
-        self.table.setColumnWidth(_COL_STATUS, max(160, min(width, 240)))
+        tight = self.table.viewport().width() < 640
+        self.table.setColumnWidth(_COL_STATUS, max(130 if tight else 160, min(width, 240)))
         self._status_width_dirty = False
 
     def _make_queue_page(self) -> QWidget:
@@ -1017,6 +1072,8 @@ class MainWindow(QMainWindow):
         for btn in self._retintable:
             btn.retint()
         self._drawer.retint()
+        self._ways.retint()
+        self._add_button.setIcon(icons.svg_icon("add", theme.current().accent_on))
         if self._devices_page is not None:
             self._devices_page.retint()
         self._style_filter_buttons()
@@ -1150,17 +1207,36 @@ class MainWindow(QMainWindow):
                 self._resume_job(view.id)
         self.refresh()
 
+    def _toggle_from_toolbar(self) -> None:
+        if self._selected_views():
+            self._toggle_selected()
+        elif any(self._can_pause(v) for v in self._last_views.values()):
+            self._pause_all()
+        else:
+            self._resume_all()
+
     def _update_toggle_button(self) -> None:
         """The one toolbar pause/resume button: Pause while anything selected is
-        running, Resume once it's all paused/stopped, Pause when nothing is
-        selected."""
+        running, Resume once it's all paused/stopped. With nothing selected it
+        speaks for the whole list."""
         views = self._selected_views()
+        everything = not views
+        if self._delete_btn.isHidden() != everything:
+            self._cancel_btn.setVisible(not everything)
+            self._delete_btn.setVisible(not everything)
+            self._fit_toolbar()
+        if everything:
+            # Resume all also retries what failed; finished files are left out.
+            views = list(self._last_views.values())
         # A finished file has nothing to pause or to resume.
         finished = bool(views) and all(v.status is JobStatus.COMPLETED for v in views)
-        self._toggle_btn.setEnabled(not finished)
+        self._toggle_btn.setEnabled(bool(views) and not finished)
         resume = bool(views) and not finished and not any(self._can_pause(v) for v in views)
         self._toggle_btn.set_icon_name("resume" if resume else "pause")
-        label = t("Resume") if resume else t("Pause")
+        if everything:
+            label = t("Resume all") if resume else t("Pause all")
+        else:
+            label = t("Resume") if resume else t("Pause")
         self._toggle_btn.setToolTip(label)
         self._toggle_btn.setAccessibleName(label)
         if self._toggle_btn.text():
@@ -2242,6 +2318,7 @@ class MainWindow(QMainWindow):
                     session_browser=self.settings.session_browser or None,
                     headers=hdrs,
                     insecure=insecure or self.settings.insecure_ssl,
+                    quality_first=self.settings.video_hq_first,
                 )
                 return
             # Not a single video after all - hand it back to the full router.
@@ -2402,6 +2479,7 @@ class MainWindow(QMainWindow):
                 session_browser=self.settings.session_browser or None,
                 headers=headers,
                 insecure=insecure or self.settings.insecure_ssl,
+                quality_first=self.settings.video_hq_first,
             )
         dest = self._ask_dest()
         if dest is None:
@@ -2528,6 +2606,7 @@ class MainWindow(QMainWindow):
         self._selected_ids = {
             self._row_job_ids[i.row()] for i in rows if 0 <= i.row() < len(self._row_job_ids)
         }
+        self._update_toggle_button()
         # Right-click must never pop the drawer. Qt updates the selection on
         # the right-button PRESS itself - before customContextMenuRequested
         # runs - so the suppress flag alone missed it; also gate on the live
@@ -3764,8 +3843,7 @@ class MainWindow(QMainWindow):
             self._fit_status_column()
         self._update_filter_counts(views)
         self._apply_filter()
-        self._empty_label.setGeometry(self.table.viewport().rect())
-        self._empty_label.setVisible(not views)
+        self._place_empty_state()
         self._update_toggle_button()
         # Keep an open detail drawer live.
         drawer_id = self._drawer.current_id()
@@ -3993,6 +4071,7 @@ class MainWindow(QMainWindow):
         for bar in self._progress_bars.values():
             bar.release()
         self._progress_bars.clear()
+        self._percents.clear()
         self._pills.clear()
         self._status_width_dirty = True
         self._row_icons.clear()
@@ -4022,14 +4101,19 @@ class MainWindow(QMainWindow):
                     item.setFont(num_font)
                 self.table.setItem(row, col, item)
             bar = motion.SmoothProgressBar()
-            self.table.setCellWidget(row, _COL_PROGRESS, self._pad(bar))
+            percent = components.role_label("", "muted", size=design.FONT["small"])
+            percent.setFont(num_font)
+            percent.setAlignment(right)
+            percent.setFixedWidth(QFontMetrics(num_font).horizontalAdvance("100%") + 2)
+            self.table.setCellWidget(row, _COL_PROGRESS, self._pad(bar, percent))
+            self._percents[view.id] = percent
             self._progress_bars[view.id] = bar
             pill = components.StatusPill(view.status.value)
             self.table.setCellWidget(row, _COL_STATUS, self._pad(pill))
             self._pills[view.id] = pill
 
     @staticmethod
-    def _pad(widget: QWidget) -> QWidget:
+    def _pad(widget: QWidget, trailing: QWidget | None = None) -> QWidget:
         """Wrap a cell widget with a little horizontal padding so it doesn't
         touch the gridless cell edges. The holder is transparent (see the
         #BareContainer rule) so row hover/selection paint straight through."""
@@ -4037,7 +4121,9 @@ class MainWindow(QMainWindow):
         holder.setObjectName("BareContainer")
         lay = QHBoxLayout(holder)
         lay.setContentsMargins(6, 0, 6, 0)
-        lay.addWidget(widget)
+        lay.addWidget(widget, 1)
+        if trailing is not None:
+            lay.addWidget(trailing)
         return holder
 
     def _cell(self, row: int, column: int) -> QTableWidgetItem:
@@ -4076,9 +4162,9 @@ class MainWindow(QMainWindow):
         )
 
         if view.total_size:
-            self._cell(row, _COL_SIZE).setText(human_bytes(view.total_size))
+            self._cell(row, _COL_SIZE).setText(_ltr(human_bytes(view.total_size)))
         elif view.status is JobStatus.DOWNLOADING and view.downloaded:
-            self._cell(row, _COL_SIZE).setText(human_bytes(view.downloaded))
+            self._cell(row, _COL_SIZE).setText(_ltr(human_bytes(view.downloaded)))
         else:
             self._cell(row, _COL_SIZE).setText("")
 
@@ -4091,17 +4177,22 @@ class MainWindow(QMainWindow):
             else:
                 bar.set_value(1.0 if view.status is JobStatus.COMPLETED else 0.0)
             bar.set_color(design.status_color(p, view.status.value))
+            # Rounded down: 100% must mean finished.
+            share = f"{view.downloaded * 100 // view.total_size}%" if view.total_size else ""
+            self._percents[view.id].setText(share)
 
         speed = self._smoothed_speed(view)
         speed_item = self._cell(row, _COL_SPEED)
-        speed_item.setText(motion.fmt_speed(speed) if view.status is JobStatus.DOWNLOADING else "")
+        speed_item.setText(
+            _ltr(motion.fmt_speed(speed)) if view.status is JobStatus.DOWNLOADING else ""
+        )
         # Speed is data, not an action: primary text while moving, muted idle.
         speed_item.setForeground(QColor(p.text if speed > 0 else p.text3))
 
         eta = ""
         if view.status is JobStatus.DOWNLOADING and speed > 1 and view.total_size:
             eta = motion.fmt_eta((view.total_size - view.downloaded) / speed)
-        self._cell(row, _COL_ETA).setText(eta)
+        self._cell(row, _COL_ETA).setText(_ltr(eta))
 
         pill = self._pills.get(view.id)
         if pill is not None:

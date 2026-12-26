@@ -175,9 +175,11 @@ def test_non_youtube_takes_the_fast_path(db: Database, dest: Path, monkeypatch: 
     assert calls == [(False, False)]
 
 
-def test_youtube_with_browser_starts_with_cookies_and_runtime(
+def test_refused_youtube_goes_on_with_cookies_and_runtime(
     db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    import yt_dlp
+
     # YouTube bot-checks anonymous clients; with a browser configured, skip the
     # doomed jsless attempt so the transfer starts on the working path.
     monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda *a, **k: ("deno", "/x/deno"))
@@ -187,16 +189,20 @@ def test_youtube_with_browser_starts_with_cookies_and_runtime(
 
     def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
         calls.append((with_cookies, with_runtime))
+        if not (with_cookies or with_runtime):
+            raise yt_dlp.utils.DownloadError("Sign in to confirm you're not a bot")
         return {"title": "ok"}
 
     monkeypatch.setattr(task, "_download", fake_download)
     assert task._download_smart() == {"title": "ok"}
-    assert calls == [(True, True)]
+    assert calls == [(False, False), (True, True)]
 
 
 def test_youtube_uses_detected_browser_without_settings(
     db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    import yt_dlp
+
     # No session_browser on the job: auto-detect still signs YouTube in so the
     # person never has to configure cookies.
     monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda *a, **k: ("deno", "/x/deno"))
@@ -207,11 +213,13 @@ def test_youtube_uses_detected_browser_without_settings(
 
     def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
         calls.append((with_cookies, with_runtime))
+        if not (with_cookies or with_runtime):
+            raise yt_dlp.utils.DownloadError("Sign in to confirm you're not a bot")
         return {"title": "ok"}
 
     monkeypatch.setattr(task, "_download", fake_download)
     assert task._download_smart() == {"title": "ok"}
-    assert calls == [(True, True)]
+    assert calls == [(False, False), (True, True)]
 
 
 @pytest.mark.parametrize(
@@ -224,9 +232,11 @@ def test_youtube_uses_detected_browser_without_settings(
         "https://www.youtube-nocookie.com/embed/x",
     ],
 )
-def test_youtube_without_any_browser_uses_runtime_first(
+def test_refused_youtube_without_any_browser_uses_the_runtime(
     db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch, url: str
 ):
+    import yt_dlp
+
     monkeypatch.setattr("app.core.jsruntime.detect_js_runtime", lambda: ("deno", "/x/deno"))
     job = _smart_job(db, url, dest, "v.mp4")  # no session_browser
     task = SmartDownload(db, job, ffmpeg_path=None)
@@ -235,11 +245,13 @@ def test_youtube_without_any_browser_uses_runtime_first(
 
     def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
         calls.append((with_cookies, with_runtime))
+        if not (with_cookies or with_runtime):
+            raise yt_dlp.utils.DownloadError("Sign in to confirm you're not a bot")
         return {"title": "ok"}
 
     monkeypatch.setattr(task, "_download", fake_download)
     assert task._download_smart() == {"title": "ok"}
-    assert calls == [(False, True)]
+    assert calls == [(False, False), (False, True)]
 
 
 def test_quality_first_uses_the_runtime_up_front(
@@ -308,6 +320,8 @@ def test_cookie_db_failure_tries_another_browser(
     browsers: list[str | None] = []
 
     def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
+        if not (with_cookies or with_runtime):
+            raise yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")  # the quick start
         browsers.append(task.job.options.get("session_browser"))
         if task.job.options.get("session_browser") == "chrome":
             raise yt_dlp.utils.DownloadError("Could not copy Chrome cookie database")
@@ -364,6 +378,8 @@ def test_the_retry_without_login_drops_the_cookie_the_browser_sent(
     sent: list[Any] = []
 
     def fake_download(*, with_cookies: bool, with_runtime: bool) -> dict[str, Any]:
+        if not (with_cookies or with_runtime):
+            raise yt_dlp.utils.DownloadError("HTTP Error 403: Forbidden")  # the quick start
         sent.append(task._session_headers())
         if "Cookie" in sent[-1]:
             raise yt_dlp.utils.DownloadError("ERROR: [youtube] x: No video formats found!")
@@ -391,7 +407,7 @@ def test_a_removed_youtube_video_is_not_retried(
     monkeypatch.setattr(task, "_download", fake_download)
     with pytest.raises(yt_dlp.utils.DownloadError):
         task._download_smart()
-    assert calls == [True]
+    assert calls == [False]
 
 
 def test_no_login_escalation_when_no_browser_found(
@@ -427,7 +443,7 @@ def test_unrelated_error_is_not_retried(db: Database, dest: Path, monkeypatch: p
     monkeypatch.setattr(task, "_download", fake_download)
     with pytest.raises(yt_dlp.utils.DownloadError):
         task._download_smart()  # a scheduled premiere isn't runtime- or login-fixable
-    assert calls == [(True, True)]  # YouTube+browser starts logged-in; no second try
+    assert calls == [(False, False)]
 
 
 def test_build_options_includes_cookies_only_when_asked(db: Database, dest: Path):
@@ -1224,3 +1240,128 @@ def test_download_without_runtime_never_scans_untrusted_path(
     task = SmartDownload(db, job)
     with yt_dlp.YoutubeDL(task._build_options(with_runtime=with_runtime)) as ydl:
         assert not ydl._js_runtimes
+
+
+def _youtube_info(*, full: bool = True) -> dict[str, Any]:
+    formats = [{"format_id": "18", "vcodec": "avc1", "acodec": "mp4a", "height": 360}]
+    if full:
+        formats.append({"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080})
+    return {"id": "q", "webpage_url": "https://www.youtube.com/watch?v=q", "formats": formats}
+
+
+def test_youtube_starts_from_the_analysis_without_login_or_solver(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # The slow cookies+runtime extraction used to run on every YouTube
+    # download, although the analysis had already found the same formats.
+    import yt_dlp
+
+    from app.engines import smart
+
+    url = "https://www.youtube.com/watch?v=q"
+    monkeypatch.setattr(smart, "_info_cache", {})
+    monkeypatch.setattr(smart, "_ready_cache", {})
+    smart._remember_info(url, None, _youtube_info())
+    headers = {"Cookie": "SID=1", "Referer": "https://www.youtube.com/"}
+    job = _smart_job(db, url, dest, "v.mp4", session_browser="firefox", http_headers=headers)
+    task = SmartDownload(db, job, ffmpeg_path=None)
+    seen: list[tuple[str, dict[str, Any]]] = []
+    seeded: list[Any] = []
+    monkeypatch.setattr(
+        smart, "_seed_handoff_cookies", lambda ydl, raw, *a, **k: seeded.append(raw)
+    )
+
+    class FakeYDL:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            self.opts = opts
+
+        def __enter__(self) -> FakeYDL:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def add_post_processor(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        def process_ie_result(self, info: dict[str, Any], download: bool) -> dict[str, Any]:
+            seen.append((info["id"], self.opts))
+            return {"title": "ok"}
+
+        def extract_info(self, *args: object, **kwargs: object) -> dict[str, Any]:
+            raise AssertionError("asked the site again")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    assert task._download_smart() == {"title": "ok"}
+    assert [info for info, _ in seen] == ["q"]
+    assert "cookiesfrombrowser" not in seen[0][1] and not seen[0][1].get("js_runtimes")
+    assert seeded == [{"Referer": "https://www.youtube.com/"}]
+    assert task._session_headers() == headers  # a later attempt has it back
+
+
+def test_a_low_quality_youtube_answer_is_not_downloaded_from(
+    db: Database, dest: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import yt_dlp
+
+    from app.engines import smart
+
+    url = "https://www.youtube.com/watch?v=q"
+    monkeypatch.setattr(smart, "_info_cache", {})
+    monkeypatch.setattr(smart, "_ready_cache", {})
+    smart._remember_info(url, None, _youtube_info(full=False))
+    task = SmartDownload(db, _smart_job(db, url, dest, "v.mp4"), ffmpeg_path=None)
+    task._quick = True
+    with pytest.raises(yt_dlp.utils.DownloadError) as caught:
+        task._download(with_cookies=False, with_runtime=False)
+    assert smart._runtime_might_help(str(caught.value))
+
+
+def test_no_prefetch_when_the_analysis_can_be_downloaded_from(monkeypatch: pytest.MonkeyPatch):
+    from app.engines import smart
+
+    url = "https://www.youtube.com/watch?v=q"
+    monkeypatch.setattr(smart, "_info_cache", {})
+    monkeypatch.setattr(smart, "_ready_cache", {})
+    monkeypatch.setattr(smart, "_ready_inflight", {})
+    ran = threading.Event()
+
+    def extract(self: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        ran.set()
+        return _youtube_info()
+
+    monkeypatch.setattr(smart.SmartEngine, "_extract_info", extract)
+    monkeypatch.setattr("app.core.browser_setup.detect_cookie_browser", lambda: None)
+    smart._remember_info(url, None, _youtube_info())
+    smart.prefetch_download_ready(url)
+    assert not ran.wait(0.2)
+    smart.prefetch_download_ready(url, quality_first=True)
+    assert ran.wait(2.0)
+
+
+def test_a_download_waits_for_the_analysis_still_running(monkeypatch: pytest.MonkeyPatch):
+    from app.engines import smart
+
+    url = "https://www.youtube.com/watch?v=q"
+    monkeypatch.setattr(smart, "_info_cache", {})
+    started, release = threading.Event(), threading.Event()
+
+    def extract(self: Any, target: str, **kwargs: Any) -> dict[str, Any]:
+        started.set()
+        release.wait(5.0)
+        smart._remember_info(target, None, _youtube_info())
+        return _youtube_info()
+
+    monkeypatch.setattr(smart.SmartEngine, "_extract_info", extract)
+    engine = smart.SmartEngine()
+    analysis = threading.Thread(target=lambda: engine.inspect(url), daemon=True)
+    analysis.start()
+    assert started.wait(2.0)
+    stop = threading.Event()
+    stop.set()
+    assert smart.await_info(url, stop=stop) is None  # a cancelled job does not hang on
+    threading.Timer(0.1, release.set).start()
+    info = smart.await_info(url)
+    assert info is not None and info["id"] == "q"
+    analysis.join(2.0)
+    assert not smart._info_inflight

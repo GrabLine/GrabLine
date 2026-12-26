@@ -139,7 +139,7 @@ DARK = Palette(
 
 RADIUS = {"sm": 4, "md": 6, "lg": 8, "pill": 999}
 #: Font point sizes. Body ~13px at 96dpi; Qt uses points, so keep modest.
-FONT = {"caption": 8, "small": 9, "body": 10, "h2": 11, "h1": 13, "display": 16}
+FONT = {"caption": 9, "small": 9, "body": 10, "h2": 11, "h1": 13, "display": 16}
 
 
 SANS_FAMILY = "IBM Plex Sans"
@@ -276,6 +276,11 @@ def asset_path(name: str) -> str:
 def stylesheet(p: Palette) -> str:
     """The global QSS. Kept flat and calm (borders over shadows) so it reads
     the same on Windows, macOS and Linux."""
+    # The global font-size above beats setFont(), so a label that asks for its
+    # own size carries it as a property and gets a rule of its own.
+    sizes = " ".join(
+        f'QLabel[pt="{pt}"] {{ font-size: {pt}pt; }}' for pt in sorted(set(FONT.values()))
+    )
     return f"""
     * {{
         outline: none;
@@ -360,7 +365,7 @@ def stylesheet(p: Palette) -> str:
        QLineEdit frame and padding above, double-padding the value and clipping
        it in narrow fields (the Phone page's port). */
     QAbstractSpinBox QLineEdit {{
-        background: transparent; border: none; padding: 0; margin: 0;
+        background: transparent; border: none; padding: 0 0 0 4px; margin: 0;
         border-radius: 0;
     }}
     QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {p.text3}; }}
@@ -561,7 +566,7 @@ def stylesheet(p: Palette) -> str:
         color: {p.text2}; background: {p.surface2}; border: 1px solid {p.border};
         border-radius: {RADIUS["md"]}px; padding: 8px 12px;
     }}
-    QLabel[role="caption"] {{ color: {p.text3}; font-weight: 700; }}
+    QLabel[role="caption"] {{ color: {p.text2}; font-weight: 600; }}
     QLabel[role="muted"] {{ color: {p.text3}; }}
     QLabel[role="dim"] {{ color: {p.text2}; }}
     QLabel[role="value"] {{ color: {p.text}; }}
@@ -569,6 +574,7 @@ def stylesheet(p: Palette) -> str:
     QLabel[role="accent"] {{ color: {p.accent_text}; font-weight: 600; }}
     QLabel[role="warn"] {{ color: {p.warn}; }}
     QLabel[role="ok"] {{ color: {p.ok}; }}
+    {sizes}
     QLabel[chip="true"] {{
         color: {p.text2}; background: {p.surface2}; border: 1px solid {p.border};
         border-radius: 3px; padding: 1px 7px;
