@@ -1081,5 +1081,7 @@
   "Tools": "Araçlar",
   "Import, export and other tools": "İçe aktarma, dışa aktarma ve diğer araçlar",
   "Active downloads": "Etkin indirmeler",
-  "Speed, last 30 seconds": "Hız, son 30 saniye"
+  "Speed, last 30 seconds": "Hız, son 30 saniye",
+  "This torrent is already in your downloads.": "Bu torrent zaten indirmelerinde.",
+  "The download folder is not available. Connect the drive, or choose another folder.": "İndirme klasörü kullanılamıyor. Sürücüyü bağlayın veya başka bir klasör seçin."
 }

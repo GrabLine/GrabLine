@@ -100,6 +100,9 @@ assert win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[1] 
 
 def match(label: str, control: str = "Button"):
     values = [e for e in window.descendants(control_type=control) if e.window_text() == label]
+    if args.target == "app" and len(values) > 1:
+        # Pause, Resume and Cancel also sit in the detail panel; use the toolbar's.
+        values = [min(values, key=lambda e: e.rectangle().top)]
     assert len(values) == 1, [(e.window_text(), str(e.rectangle())) for e in values]
     return values[0]
 

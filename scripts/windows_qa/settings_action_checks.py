@@ -66,7 +66,11 @@ try:
                 e.update(section=title, screenshot=f"settings-actions/section-{index + 1}.png")
         with case("SETTING-SEARCH-NAVIGATION", level):
             v._search.setText("advanced")
-            assert sum(not v._list.item(i).isHidden() for i in range(v._list.count())) == 1
+            # The search also looks inside the pages, so other sections may match too.
+            shown = [
+                v._list.item(i) for i in range(v._list.count()) if not v._list.item(i).isHidden()
+            ]
+            assert any(item.text() == "Advanced" for item in shown)
             v._search.setText("no-such-section-qa")
             assert all(v._list.item(i).isHidden() for i in range(v._list.count()))
             v._search.clear()

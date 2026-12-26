@@ -60,7 +60,12 @@ def make_gif(
         str(target),
     ]
     result = subprocess.run(  # argument list only - no shell (S1)
-        command, capture_output=True, text=True, **proc.hidden()
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **proc.hidden(),
     )
     if result.returncode != 0 or not target.exists() or target.stat().st_size == 0:
         target.unlink(missing_ok=True)

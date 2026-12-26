@@ -77,3 +77,20 @@ def summary() -> list[dict]:
     return [
         json.loads(p.read_text(encoding="utf-8")) for p in sorted((ROOT / "cases").glob("*.json"))
     ]
+
+
+def pause(milliseconds: int) -> None:
+    """Let Qt and the worker threads run for a while.
+
+    Not QTest.qWait: PySide 6.11 keeps the interpreter lock while it waits, so
+    a worker that has to import something never gets to finish.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + milliseconds / 1000
+    while True:
+        QApplication.processEvents()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.01, remaining))

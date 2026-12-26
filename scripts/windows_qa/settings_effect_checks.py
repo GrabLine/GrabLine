@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import logging
 import os
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -40,7 +41,7 @@ try:
     with case(
         "SETTING-EFFECT-LIVE-APPEARANCE-TIMERS", "real Qt main window + settings callback"
     ) as e:
-        for density, height in (("compact", 26), ("comfortable", 34)):
+        for density, height in (("compact", 26), ("comfortable", 36)):
             s.ui_density = density
             w._on_settings_applied()
             assert w.table.verticalHeader().defaultSectionSize() == height
@@ -142,6 +143,10 @@ try:
         "scripts": scripts,
         "power": power,
         "app": application,
+        "window": Mock(),
+        "on_toast_click": [None],
+        "partial": partial,
+        "Path": Path,
         "log": logging.getLogger(__name__),
     }
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), env)
@@ -151,7 +156,7 @@ try:
     for setting, callback, args in (
         ("notify_on_complete", "on_job_completed", ("qa", "qa.bin")),
         ("notify_on_failed", "on_job_failed", ("qa", "synthetic failure")),
-        ("notify_queue_done", "on_queue_drained", ()),
+        ("notify_queue_done", "on_queue_drained", (0,)),
     ):
         with case(
             "SETTING-EFFECT-" + setting.upper(),
@@ -195,11 +200,16 @@ try:
             power.reset_mock()
             application.reset_mock()
             s.after_queue_action = action
-            env["on_queue_drained"]()
+            countdown = env["window"].start_power_countdown
+            countdown.reset_mock()
+            env["on_queue_drained"](0)
             assert application.quit.call_count == int(action == "quit")
-            assert len(power.mock_calls) == int(action not in ("nothing", "quit"))
-            if action not in ("nothing", "quit"):
-                getattr(power, action).assert_called_once_with()
+            # Sleep, shutdown and hibernate first show a countdown that can be cancelled.
+            assert len(power.mock_calls) == int(action == "lock")
+            if action in ("sleep", "shutdown", "hibernate"):
+                countdown.assert_called_once_with(action, getattr(power, action))
+            else:
+                countdown.assert_not_called()
     for name, detail in {
         "POWER": "Actual sleep/shutdown/hibernate/lock reserved for disposable VM.",
         "BATTERY": "Physical battery state and threshold require battery-equipped hardware.",

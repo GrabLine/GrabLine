@@ -111,7 +111,7 @@ with case("BROWSER-PREF-CORNERS", "native GUI + real browser") as evidence:
 for identifier, text in [("EMPTY", ""), ("INVALID", "not-a-download-url")]:
     with case("BROWSER-POPUP-" + identifier, "native GUI + real browser"):
         before = count_jobs()
-        ui("Paste a link to download", "Edit", text)
+        ui("Link to download", "Edit", text)
         time.sleep(1)
         assert count_jobs() == before
 

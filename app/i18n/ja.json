@@ -1081,5 +1081,7 @@
   "Tools": "ツール",
   "Import, export and other tools": "インポート、エクスポートなどのツール",
   "Active downloads": "進行中のダウンロード",
-  "Speed, last 30 seconds": "速度（直近30秒）"
+  "Speed, last 30 seconds": "速度（直近30秒）",
+  "This torrent is already in your downloads.": "このトレントはすでにダウンロードにあります。",
+  "The download folder is not available. Connect the drive, or choose another folder.": "ダウンロード先のフォルダーを使用できません。ドライブを接続するか、別のフォルダーを選んでください。"
 }

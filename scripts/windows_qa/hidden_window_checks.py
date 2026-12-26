@@ -8,8 +8,7 @@ import time
 import zipfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from common import ROOT, case, digest
-from PySide6.QtTest import QTest
+from common import ROOT, case, digest, pause
 
 from app.core.manager import DownloadManager
 from app.core.models import JobStatus
@@ -76,7 +75,7 @@ for failure in (False, True):
                     and not job.dest_path.exists()
                 ):
                     break
-                QTest.qWait(30)
+                pause(30)
             assert not window.isVisible()
             assert signals == ["failed" if failure else "completed"], signals
             if failure:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from app.core import categories, cloudlinks, connectivity, naming, net, power
+from app.core import categories, cloudlinks, connectivity, diskspace, naming, net, power
 from app.core.credentials import CredentialStore
 from app.core.downloader import RATE_LIMIT_MARKER, SegmentedDownload
 from app.core.errors import DownloadError
@@ -1943,6 +1943,14 @@ class DownloadManager:
                     return
             status = task.run()
             log.info("job %s (%s) finished with status %s", job.id, job.filename, status.value)
+        except OSError as exc:
+            # The folder, not the download: an unplugged drive, a full one, a
+            # folder that may not be written to. Say which (friendly.describe).
+            log.exception("job %s (%s) could not be saved", job.id, job.filename)
+            with contextlib.suppress(Exception):
+                self.db.set_job_status(
+                    job.id, JobStatus.FAILED, error=diskspace.failure_text(job.dest_dir, exc)
+                )
         except Exception:
             # A bug in an engine must never strand a job: without this, the
             # thread died mid-flight and the row stayed "Downloading" forever

@@ -417,6 +417,7 @@ def _run_tool(command: list[str], *, timeout: float = 600) -> subprocess.Complet
             capture_output=True,
             text=True,
             encoding=encoding,
+            errors="replace",
             stdin=subprocess.DEVNULL,
             timeout=timeout,
             **proc.hidden(),

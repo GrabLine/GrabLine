@@ -1081,5 +1081,7 @@
   "Tools": "Ferramentas",
   "Import, export and other tools": "Importar, exportar e outras ferramentas",
   "Active downloads": "Downloads ativos",
-  "Speed, last 30 seconds": "Velocidade, últimos 30 segundos"
+  "Speed, last 30 seconds": "Velocidade, últimos 30 segundos",
+  "This torrent is already in your downloads.": "Este torrent já está nos seus downloads.",
+  "The download folder is not available. Connect the drive, or choose another folder.": "A pasta de downloads não está disponível. Conecte a unidade ou escolha outra pasta."
 }

@@ -7,8 +7,11 @@ file or absent ffmpeg return None, never raise).
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
+from app.core import mediainfo
 from app.core.mediainfo import _parse_fraction, _summarize, read_media_info
 
 
@@ -65,3 +68,30 @@ def test_read_media_info_guards(tmp_path: Path):
     real = tmp_path / "x.bin"
     real.write_bytes(b"not media")
     assert read_media_info(real, None) is None
+
+
+def test_tags_outside_the_windows_code_page(monkeypatch, tmp_path: Path):
+    """ffprobe writes UTF-8. Read in the Windows code page, a title with a
+    curly quote or Arabic text lost its media details (seen in a crash log)."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import sys\n"
+        'sys.stdout.buffer.write(\'{"streams":[{"codec_type":"audio","codec_name":"mp3"}],'
+        '"format":{"duration":"3","format_name":"mp3",'
+        '"tags":{"title":"\\u201dفيلم\\u201d"}}}\'.encode("utf-8"))\n',
+        encoding="utf-8",
+    )
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"x")
+    real_run = subprocess.run
+    seen: dict[str, object] = {}
+
+    def run(command, **kwargs):
+        seen.update(kwargs)
+        return real_run([sys.executable, str(probe)], **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(mediainfo, "ffprobe_for", lambda _ffmpeg: "ffprobe")
+    info = read_media_info(song, str(tmp_path / "ffmpeg"))
+    assert seen["encoding"] == "utf-8"
+    assert info is not None and info.acodec == "MP3"

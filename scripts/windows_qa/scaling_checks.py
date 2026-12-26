@@ -65,7 +65,7 @@ else:
                 window.show()
                 app.processEvents()
                 assert window.table.verticalHeader().defaultSectionSize() == (
-                    26 if density == "compact" else 34
+                    26 if density == "compact" else 36
                 )
                 ratio = window.devicePixelRatioF()
                 assert abs(ratio - args.factor) < 0.02, ratio

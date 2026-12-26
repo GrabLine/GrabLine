@@ -1081,5 +1081,7 @@
   "Tools": "ٹولز",
   "Import, export and other tools": "درآمد، برآمد اور دیگر ٹولز",
   "Active downloads": "فعال ڈاؤن لوڈز",
-  "Speed, last 30 seconds": "رفتار، آخری 30 سیکنڈ"
+  "Speed, last 30 seconds": "رفتار، آخری 30 سیکنڈ",
+  "This torrent is already in your downloads.": "یہ ٹورنٹ پہلے سے آپ کے ڈاؤن لوڈز میں ہے۔",
+  "The download folder is not available. Connect the drive, or choose another folder.": "ڈاؤن لوڈ فولڈر دستیاب نہیں ہے۔ ڈرائیو جوڑیں یا کوئی دوسرا فولڈر منتخب کریں۔"
 }

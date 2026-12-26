@@ -8,9 +8,8 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from common import ROOT, case, digest, save
+from common import ROOT, case, digest, pause, save
 from PySide6.QtCore import QDateTime, QTime, QTimer
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDateTimeEdit, QDialogButtonBox, QInputDialog
 
 from app.core import launcher
@@ -134,7 +133,7 @@ try:
             assert not any(j.status is JobStatus.FAILED for j in jobs), [
                 (j.id, j.error) for j in jobs
             ]
-            QTest.qWait(30)
+            pause(30)
         assert all(db.get_job(j.id).status is JobStatus.COMPLETED for j in [slow, a, b]), events
         assert observed_before and unlimited and started_a and started_b
         assert digest(slow.dest_path) == sha256(large)
