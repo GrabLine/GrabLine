@@ -277,27 +277,37 @@
     "gap: 6px",
   ].join(";");
   pillShadow.appendChild(pillStack);
-  const pillRows = new Map(); // url -> { row, timer }
+  const pillRows = new Map(); // url -> { row, label, fill, timer }
   const { humanBytes } = globalThis.grablineFormat;
 
   function pillRowFor(url) {
     let entry = pillRows.get(url);
     if (!entry) {
+      // The PC app's dark card: name and state above a thin progress bar.
       const row = document.createElement("div");
       row.style.cssText = [
-        "max-width: 340px",
-        "padding: 8px 14px",
+        "box-sizing: border-box",
+        "width: 280px",
+        "max-width: calc(100vw - 32px)",
+        "padding: 9px 12px 10px",
+        "border: 1px solid #2a3547",
         "border-radius: 8px",
-        "background: rgba(31,34,40,.96)",
-        "color: #fff",
-        "font: 500 12px/1.3 system-ui, sans-serif",
-        "box-shadow: 0 2px 8px rgba(0,0,0,.35)",
-        "overflow: hidden",
-        "text-overflow: ellipsis",
-        "white-space: nowrap",
+        "background: #121821",
+        "color: #e8eef8",
+        "font: 500 12px/1.4 'IBM Plex Sans', system-ui, sans-serif",
+        "box-shadow: 0 4px 14px rgba(0,0,0,.35)",
       ].join(";");
+      const label = document.createElement("div");
+      label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      const track = document.createElement("div");
+      track.style.cssText =
+        "height:4px;margin-top:7px;border-radius:2px;overflow:hidden;background:#2a3547";
+      const fill = document.createElement("div");
+      fill.style.cssText = "height:100%;width:0;border-radius:2px";
+      track.appendChild(fill);
+      row.append(label, track);
       pillStack.appendChild(row);
-      entry = { row, timer: 0 };
+      entry = { row, label, fill, timer: 0 };
       pillRows.set(url, entry);
     }
     return entry;
@@ -316,7 +326,7 @@
 
   function pillText(job) {
     const name = job.name ?? "download";
-    if (job.status === "completed") return `Done · ${name}`;
+    if (job.status === "completed") return `Completed · ${name}`;
     if (job.status === "failed") return `Failed · ${name}`;
     if (job.status === "paused") return `Paused · ${name}`;
     if (job.total && job.downloaded != null) {
@@ -324,6 +334,14 @@
     }
     if (job.downloaded) return `${humanBytes(job.downloaded)} · ${name}`;
     return `Starting · ${name}`;
+  }
+
+  const PILL_COLORS = { completed: "#3fb950", failed: "#ff6a61", paused: "#8b95a7" };
+
+  function pillPercent(job) {
+    if (job.status === "completed" || job.status === "failed") return 100;
+    if (!job.total) return 0;
+    return Math.min(100, Math.round(((job.downloaded ?? 0) / job.total) * 100));
   }
 
   function renderProgress(items) {
@@ -335,8 +353,10 @@
         continue;
       }
       const entry = pillRowFor(job.url);
-      entry.row.textContent = pillText(job);
-      entry.row.title = job.url;
+      entry.label.textContent = pillText(job);
+      entry.label.title = job.name ?? job.url;
+      entry.fill.style.width = `${pillPercent(job)}%`;
+      entry.fill.style.background = PILL_COLORS[job.status] ?? "#2563eb";
       if (job.status === "completed") dropPill(job.url, 5000);
       if (job.status === "failed") dropPill(job.url, 8000);
     }
@@ -470,6 +490,16 @@
     },
     { passive: true },
   );
+  // A link marked "download" saves a file the browser would otherwise open, a
+  // PDF for example. Response headers do not show that mark, so Firefox's
+  // download handler has to be told. Browsers ignore the mark on other sites.
+  document.addEventListener("click", (event) => {
+    const link = event.composedPath?.().find((node) => node?.tagName === "A");
+    if (!link?.hasAttribute("download") || !/^https?:/i.test(link.href)) return;
+    if (new URL(link.href).origin !== location.origin) return;
+    void globalThis.grablineSend({ cmd: "download-link", url: link.href });
+  }, { passive: true, capture: true });
+
   document.addEventListener("scroll", reposition, { passive: true, capture: true });
   window.addEventListener("resize", reposition, { passive: true });
   // Switching tab or window must not leave a stale button stuck on the page.

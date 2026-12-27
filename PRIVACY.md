@@ -1,6 +1,6 @@
 # Privacy policy: GrabLine and GrabLine Connect
 
-Last reviewed: **14 November 2026**, against version **1.32.15**.
+Last reviewed: **27 December 2026**, against version **1.34.1** and GrabLine Connect **1.34.2**.
 
 GrabLine does not run ads, collect usage analytics or require a GrabLine account.
 There is no author-operated service receiving your download history. The app
@@ -66,6 +66,10 @@ The extension stores preferences and per-tab detected-media state locally in
 browser extension storage. Detected state is removed on tab cleanup and session
 storage is cleared with the browser session. Recent-download/progress views read
 the local app's job state through the native host.
+
+To show an audio file's size, or leave out a site's own button sounds, the
+extension may ask that same site for the size of a sound the page just loaded.
+That request carries no cookies.
 
 Host, tab, request, cookie and download permissions support discovery, handoff
 and takeover. These allow access to sensitive browsing context; only enable the

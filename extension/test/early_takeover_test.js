@@ -109,6 +109,22 @@ Deno.test("pages, playback, API fetches, POST exports, redirects and errors are 
   assertEquals(await h.blocking.fn(response({ url: "https://cdn.example/final.zip" })), { cancel: true });
 });
 
+Deno.test("a clicked link marked download is taken over whatever its type", async () => {
+  const h = harness();
+  const url = "https://files.example/report.pdf";
+  const pdf = (overrides) => response({
+    url, responseHeaders: [{ name: "Content-Type", value: "application/pdf" }], ...overrides,
+  });
+  assertEquals(await h.blocking.fn(pdf()), {}); // opened, not downloaded
+  h.events.message[0].fn({ cmd: "download-link", url: `${url}#page=2` }, {}, () => {});
+  assertEquals(await h.blocking.fn(pdf({ url: "https://files.example/other.pdf" })), {});
+  assertEquals(await h.blocking.fn(pdf({
+    responseHeaders: [{ name: "Content-Type", value: "text/html; charset=utf-8" }],
+  })), {});
+  assertEquals(await h.blocking.fn(pdf()), { cancel: true });
+  assertEquals(h.sent.map((message) => message.url), [url]);
+});
+
 Deno.test("disabled interception, protected sessions and assistant exports remain browser-owned", async () => {
   for (const options of [{ intercept: false }, { cookies: [{ name: "cf_clearance" }] }]) {
     const h = harness(options);

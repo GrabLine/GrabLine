@@ -18,7 +18,7 @@
     error: ["M4 4l8 8", "M12 4l-8 8"],
   };
   // Match the app's accent + status colours (design.py).
-  const COLORS = { accent: "#0170fd", ok: "#1f9d55", warn: "#cf222e" };
+  const COLORS = { accent: "#2563eb", ok: "#17783f", warn: "#cf222e" };
   const CORNER_INSET = 8; // gap between the button and the media's edge
 
   function iconSvg(paths, size = 16) {
@@ -48,7 +48,7 @@
     const img = document.createElement("img");
     img.src = api.runtime.getURL("icons/icon48.png");
     img.alt = "";
-    img.style.cssText = "width:100%;height:100%;border-radius:8px;display:block;";
+    img.style.cssText = "width:100%;height:100%;border-radius:50%;display:block;";
     return img;
   }
 
@@ -76,12 +76,13 @@
       `height: ${size}px`,
       "padding: 0",
       "border: none",
-      "border-radius: 8px",
+      "border-radius: 50%", // the logo is round; a square corner showed in its shadow
       "background: transparent",
       "color: #fff",
       "cursor: pointer",
       "pointer-events: auto",
-      "box-shadow: 0 2px 8px rgba(0,0,0,.4)",
+      // The white ring keeps it visible on dark and blue pictures alike.
+      "box-shadow: 0 0 0 1.5px rgba(255,255,255,.9), 0 2px 8px rgba(0,0,0,.45)",
     ].join(";");
     shadow.appendChild(button);
     return { host, shadow, button };

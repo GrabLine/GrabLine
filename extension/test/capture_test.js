@@ -43,6 +43,60 @@ Deno.test("sniffer ignores YouTube playback chunks but keeps other media", async
   assertEquals(classify(details("https://cdn.example.com/movie.mp4")), { kind: "video", size: null });
 });
 
+Deno.test("a site's own beeps are not listed, and a partial answer shows the full size", async () => {
+  const code = await Deno.readTextFile(new URL("../background.js", import.meta.url));
+  const start = code.indexOf("const MEDIA_CONTENT_TYPES =");
+  const end = code.indexOf("async function recordMedia", start);
+  const classify = new Function(`${code.slice(start, end)}\nreturn classify;`)();
+  const audio = (headers) => classify({
+    url: "https://site.example/sound.mp3",
+    responseHeaders: [{ name: "Content-Type", value: "audio/mpeg" }, ...headers],
+  });
+  assertEquals(audio([{ name: "Content-Length", value: "6953" }]), null);
+  assertEquals(audio([{ name: "Content-Length", value: "4000000" }]), { kind: "audio", size: 4000000 });
+  assertEquals(audio([]), { kind: "audio", size: null }); // unknown: keep it
+  assertEquals(audio([
+    { name: "Content-Length", value: "1000" },
+    { name: "Content-Range", value: "bytes 0-999/4000000" },
+  ]), { kind: "audio", size: 4000000 });
+  assertEquals(audio([{ name: "Content-Range", value: "bytes 0-999/*" }]), { kind: "audio", size: null });
+});
+
+Deno.test("a not-modified answer keeps the size, and still hides a site's beeps", async () => {
+  const code = await Deno.readTextFile(new URL("../background.js", import.meta.url));
+  const start = code.indexOf("const MEDIA_CONTENT_TYPES =");
+  const end = code.indexOf("api.webRequest.onHeadersReceived.addListener", start);
+  const saved = {};
+  const api = {
+    tabs: { get: async () => ({ title: "Music" }) },
+    storage: { session: {
+      get: async (key) => structuredClone({ [key]: saved[key] ?? [] }),
+      set: async (values) => Object.assign(saved, structuredClone(values)),
+    } },
+    action: { setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
+  };
+  const sizes = { "https://a.example/beep.mp3": "6953", "https://a.example/song.mp3": "4000000" };
+  const fetch = async (url) => {
+    if (!sizes[url]) throw new Error("offline");
+    return new Response(null, { headers: { "content-length": sizes[url] } });
+  };
+  const { classify, recordMedia, recordUnchangedAudio } = new Function("api", "fetch", `
+    const MAX_ITEMS_PER_TAB = 64;
+    ${code.slice(start, end)}
+    return { classify, recordMedia, recordUnchangedAudio };
+  `)(api, fetch);
+  assertEquals(classify({ url: "https://a.example/song.mp3", responseHeaders: [] }),
+    { kind: "audio", size: null });
+  const audio = (name) => ({ url: `https://a.example/${name}.mp3`, kind: "audio", size: null });
+  for (const name of ["beep", "song", "unknown"]) await recordUnchangedAudio(7, audio(name));
+  assertEquals(saved["tab:7"].map((item) => [item.url, item.size]), [
+    ["https://a.example/unknown.mp3", null],
+    ["https://a.example/song.mp3", 4000000],
+  ]);
+  await recordMedia(7, audio("song"));
+  assertEquals(saved["tab:7"].map((item) => item.size), [4000000, null]);
+});
+
 Deno.test("captured YouTube chunks use the page and its cookies", async () => {
   const code = await Deno.readTextFile(new URL("../background.js", import.meta.url));
   const prefix = code.slice(0, code.indexOf("async function pingGrabLine"));

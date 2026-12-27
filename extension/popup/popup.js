@@ -1,58 +1,63 @@
-// GrabLine Connect - toolbar popup: pairing status, quick actions, the tab's
-// detected media, recent downloads, and the interception / hover preferences.
+// GrabLine Connect - toolbar popup, in three tabs like the phone app: what can
+// be downloaded from this page, the latest downloads, and the settings.
 
 const api = globalThis.browser ?? globalThis.chrome;
+const HOST_NAME = "dev.grabline.host";
 const { humanBytes } = globalThis.grablineFormat;
 const { mediaName } = globalThis.grablineNaming;
+const { icon, iconForName } = globalThis.grablineIcons;
+
+const byId = (id) => document.getElementById(id);
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+// Setting text that did not change would make screen readers repeat it.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
 
 async function activeTab() {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   return tab ?? null;
 }
 
+const isWebPage = (tab) => /^https?:/i.test(tab?.url ?? "");
+
+// -------------------------------------------------------------- connection
+
 let paired = false;
 
-async function renderStatus() {
-  const status = document.getElementById("status");
-  const help = document.getElementById("pairing-help");
-  const reply = await api.runtime.sendMessage({ cmd: "ping" });
-  if (!reply) {
-    status.textContent = "not paired";
-    status.className = "status bad";
-    help.hidden = false;
-    paired = false;
-  } else if (reply.appRunning) {
-    status.textContent = "connected";
-    status.className = "status ok";
-    paired = true;
-  } else {
-    status.textContent = "app not running";
-    status.className = "status warn";
-    status.title = "Links you send wait until you open GrabLine.";
-    paired = true;
-  }
+function showStatus(text, level, title = "") {
+  const status = byId("status");
+  setText(status, text);
+  status.className = `status ${level}`;
+  status.title = title;
 }
 
-const STATUS_LABEL = {
-  downloading: "Downloading",
-  queued: "Queued",
-  paused: "Paused",
-  completed: "Done",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  pending: "Pending",
-};
-const STATUS_COLOR = {
-  completed: "var(--ok)",
-  failed: "var(--warn)",
-  cancelled: "var(--text3)",
-  paused: "var(--text3)",
-};
+function showAppRunning(running) {
+  if (running) showStatus("Connected", "ok");
+  else showStatus("App is closed", "warn", "Links you send wait until you open GrabLine.");
+}
 
-function showNotice(text) {
-  const notice = document.getElementById("notice");
+async function renderStatus() {
+  const reply = await api.runtime.sendMessage({ cmd: "ping" }).catch(() => null);
+  paired = Boolean(reply);
+  byId("pairing-help").hidden = paired;
+  if (paired) showAppRunning(reply.appRunning);
+  else showStatus("Not connected", "bad");
+}
+
+function showNotice(text, bad = true) {
+  const notice = byId("notice");
   notice.textContent = text;
+  notice.className = bad ? "notice bad" : "notice";
   notice.hidden = !text;
+  if (text) notice.scrollIntoView({ block: "nearest" });
 }
 
 // Bring GrabLine to the front, starting it if it is closed. The popup only
@@ -71,146 +76,281 @@ async function openGrabLine(target = null) {
   );
 }
 
-// Send a link and let the button say what really happened.
+// ----------------------------------------------------------------- sending
+
+// Send something and let the button say what really happened. An icon-only
+// button swaps its icon, a labelled one its words.
 async function sendFrom(button, message) {
-  const label = button.textContent;
+  if (button.disabled) return false;
+  const before = [...button.childNodes];
+  const iconOnly = button.classList.contains("icon-button");
+  const say = (text, name) => button.replaceChildren(...(iconOnly ? [icon(name)] : [text]));
   button.disabled = true;
-  button.textContent = "Sending…";
+  if (!iconOnly) say("Sending…");
   showNotice("");
   const reply = await grablineSend(message);
   const sent = Boolean(reply) && reply.type !== "error";
-  button.textContent = sent ? "Sent" : "Failed";
-  button.classList.toggle("done", sent);
+  say(sent ? "Sent" : "Not sent", sent ? "check" : "cancel");
+  button.classList.add(sent ? "done" : "failed");
   if (!sent) {
     showNotice(
       reply?.notPaired
-        ? "GrabLine is not connected to this browser, so the link was not sent."
-        : `The link was not sent: ${reply?.message ?? "GrabLine did not answer"}`,
+        ? "GrabLine is not connected to this browser, so nothing was sent."
+        : reply?.reason ?? `Not sent: ${reply?.message ?? "GrabLine did not answer"}`,
     );
   } else if (reply.appRunning === false) {
-    showNotice("GrabLine is closed. The download starts when you open it.");
+    showNotice("GrabLine is closed. The download starts when you open it.", false);
+  } else if (reply.count) {
+    showNotice(`${reply.count} found. Choose which to download in GrabLine.`, false);
   }
   setTimeout(() => {
     button.disabled = false;
-    button.textContent = label;
-    button.classList.remove("done");
+    button.replaceChildren(...before);
+    button.classList.remove("done", "failed");
   }, 1600);
   return sent;
 }
 
+// "www.site.com/file" is a link to a person; add what the app needs.
+function asLink(text) {
+  const typed = text.trim();
+  if (/^https?:\/\/\S+$/i.test(typed)) return typed;
+  if (/^[\w-]+(\.[\w-]+)+([/?#:]\S*)?$/.test(typed)) return `https://${typed}`;
+  return null;
+}
+
 async function renderQuickActions(tab) {
-  document.getElementById("open-app").addEventListener("click", () => {
-    void openGrabLine();
-  });
-  const grabTab = document.getElementById("grab-tab");
-  grabTab.addEventListener("click", async () => {
-    if (!tab?.url) return;
-    await sendFrom(grabTab, { cmd: "grab", url: tab.url, tabId: tab.id });
+  byId("open-app").addEventListener("click", () => void openGrabLine());
+  byId("open-settings").addEventListener("click", () => void openGrabLine("settings"));
+  byId("pair-retry").addEventListener("click", async () => {
+    showStatus("Checking…", "");
+    await renderStatus();
+    startRecent();
   });
 
-  const input = document.getElementById("paste-url");
-  const send = document.getElementById("paste-send");
-  const submit = async () => {
-    const url = input.value.trim();
-    if (send.disabled || !url) return;
-    if (!/^https?:\/\//i.test(url)) {
-      showNotice("Paste a full link that starts with http:// or https://");
+  const input = byId("paste-url");
+  byId("paste-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!input.value.trim()) {
+      input.focus();
       return;
     }
-    if (await sendFrom(send, { cmd: "grab", url })) input.value = "";
-  };
-  send.addEventListener("click", submit);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") void submit();
+    const url = asLink(input.value);
+    if (!url) {
+      showNotice("That is not a web link. Paste one that starts with https://");
+      return;
+    }
+    if (await sendFrom(byId("paste-send"), { cmd: "grab", url })) input.value = "";
   });
 
-  document.getElementById("open-settings").addEventListener("click", () => {
-    void openGrabLine("settings");
+  const buttons = ["grab-tab", "grab-links", "grab-images"].map(byId);
+  if (!isWebPage(tab)) {
+    byId("page-title").textContent = "This page can't be downloaded";
+    byId("page-host").textContent = "Open a website, then come back here.";
+    for (const button of buttons) button.disabled = true;
+    return;
+  }
+  byId("page-title").textContent = tab.title || tab.url;
+  byId("page-host").textContent = new URL(tab.url).hostname.replace(/^www\./, "");
+  const [page, links, images] = buttons;
+  page.addEventListener("click", () => {
+    // sniff: what the page was seen playing goes along, for sites the app
+    // does not know by itself.
+    void sendFrom(page, { cmd: "grab", url: tab.url, tabId: tab.id, sniff: true });
   });
+  links.addEventListener("click", () => {
+    void sendFrom(links, { cmd: "collect", what: "links", tabId: tab.id });
+  });
+  images.addEventListener("click", () => {
+    void sendFrom(images, { cmd: "collect", what: "images", tabId: tab.id });
+  });
+}
+
+// ------------------------------------------------------- found on this page
+
+const KIND_LABEL = { stream: "Video stream", video: "Video", audio: "Audio" };
+const mediaRows = new Map(); // url -> row, so a refresh never moves the focus
+
+function mediaRow(item, tab) {
+  const row = element("li");
+  const name = mediaName(item, tab);
+  const file = element("div", "file");
+  const title = element("span", "name", name);
+  title.title = item.url;
+  const meta = element("div", "meta");
+  meta.append(
+    element("span", "kind", KIND_LABEL[item.kind] ?? item.kind),
+    element("span", "size", humanBytes(item.size)),
+  );
+  file.append(title, meta);
+  const grab = element("button", "icon-button");
+  grab.type = "button";
+  grab.title = "Download";
+  grab.setAttribute("aria-label", `Download ${name}`);
+  grab.append(icon("download"));
+  grab.addEventListener("click", () => {
+    void sendFrom(grab, { cmd: "grab", url: item.url, tabId: tab.id, title: name });
+  });
+  row.append(icon(item.kind === "audio" ? "t-audio" : "t-video"), file, grab);
+  return row;
 }
 
 async function renderMediaList(tab) {
-  const list = document.getElementById("media-list");
   const key = `tab:${tab.id}`;
-  const stored = await api.storage.session.get(key);
-  const all = stored[key] ?? [];
-  if (!all.length) return;
-  const items = [...all].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0)).slice(0, 6);
-  list.textContent = "";
-  for (const item of items) {
-    const row = document.createElement("li");
-    const kind = document.createElement("span");
-    kind.className = "kind";
-    kind.textContent = item.kind;
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = mediaName(item, tab);
-    name.title = item.url;
-    const size = document.createElement("span");
-    size.className = "size";
-    size.textContent = humanBytes(item.size);
-    const grab = document.createElement("button");
-    grab.textContent = "Download";
-    grab.addEventListener("click", () => {
-      void sendFrom(grab, {
-        cmd: "grab",
-        url: item.url,
-        tabId: tab.id,
-        title: mediaName(item, tab),
-      });
+  const draw = (all) => {
+    if (!all?.length) return;
+    const items = [...all].sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0)).slice(0, 6);
+    for (const item of items) {
+      if (!mediaRows.has(item.url)) mediaRows.set(item.url, mediaRow(item, tab));
+    }
+    const rows = items.map((item) => mediaRows.get(item.url));
+    const list = byId("media-list");
+    const same = rows.length === list.children.length && rows.every((row) => row.isConnected);
+    // The order follows what is playing. Changing it under the pointer would
+    // make people download the wrong thing, so only new rows redraw the list.
+    if (!same) list.replaceChildren(...rows);
+  };
+  api.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && changes[key]) draw(changes[key].newValue);
+  });
+  draw((await api.storage.session.get(key))[key]);
+}
+
+// -------------------------------------------------------- latest downloads
+
+const STATUS = {
+  downloading: ["Downloading", "var(--accent-text)"],
+  queued: ["Queued", "var(--queued)"],
+  pending: ["Queued", "var(--queued)"],
+  paused: ["Paused", "var(--quiet)"],
+  completed: ["Completed", "var(--done)"],
+  failed: ["Failed", "var(--failed)"],
+  cancelled: ["Cancelled", "var(--quiet)"],
+};
+
+function percentOf(job) {
+  if (!job.total) return null;
+  return Math.min(100, Math.round(((job.downloaded ?? 0) / job.total) * 100));
+}
+
+function sizeText(job) {
+  const total = humanBytes(job.total);
+  if (job.status === "completed") return total;
+  const done = humanBytes(job.downloaded);
+  return done && total ? `${done} of ${total}` : done || total;
+}
+
+function recentRow() {
+  const row = element("li", "recent-row");
+  row.tabIndex = 0;
+  row.setAttribute("role", "button");
+  row.title = "Open GrabLine";
+  row.addEventListener("click", () => void openGrabLine());
+  row.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    void openGrabLine();
+  });
+  const file = element("div", "file");
+  const meta = element("div", "meta");
+  meta.append(element("span", "recent-status"), element("span", "size"), element("span", "percent"));
+  const bar = element("div", "bar");
+  bar.append(element("span"));
+  file.append(element("span", "name"), meta, bar);
+  row.append(icon("download"), file);
+  return row;
+}
+
+function fillRecentRow(row, job) {
+  const name = job.name || job.url;
+  const [label, color] = STATUS[job.status] ?? [job.status, "var(--text2)"];
+  const percent = percentOf(job);
+  const active = job.status === "downloading" || job.status === "paused";
+  const set = (selector, text) => setText(row.querySelector(selector), text);
+  if (row.dataset.name !== name) {
+    row.dataset.name = name;
+    row.firstElementChild.replaceWith(icon(iconForName(name)));
+  }
+  set(".name", name);
+  set(".recent-status", label);
+  set(".size", sizeText(job));
+  set(".percent", active && percent != null ? `${percent}%` : "");
+  row.querySelector(".recent-status").style.color = color;
+  // Only something under way has a bar, as in the phone app.
+  const bar = row.querySelector(".bar");
+  bar.hidden = !active || percent == null;
+  bar.firstElementChild.style.width = `${percent ?? 0}%`;
+}
+
+function drawRecent(jobs) {
+  if (!jobs?.length) return;
+  const list = byId("recent-list");
+  list.querySelector(".empty")?.remove();
+  while (list.children.length > jobs.length) list.lastElementChild.remove();
+  while (list.children.length < jobs.length) list.append(recentRow());
+  jobs.forEach((job, index) => fillRecentRow(list.children[index], job));
+}
+
+// One open line to GrabLine while the popup shows, asked again after every
+// answer. A fresh host program per question would be much heavier.
+let recentPort = null;
+
+function startRecent() {
+  if (!paired || recentPort) return;
+  const port = api.runtime.connectNative(HOST_NAME);
+  recentPort = port;
+  const ask = () => {
+    if (recentPort === port) port.postMessage({ type: "recent", limit: 8 });
+  };
+  port.onMessage.addListener((reply) => {
+    if (reply?.type === "recent") {
+      showAppRunning(reply.appRunning);
+      drawRecent(reply.jobs);
+    }
+    setTimeout(ask, 1000);
+  });
+  port.onDisconnect.addListener(() => {
+    void api.runtime.lastError;
+    if (recentPort === port) recentPort = null;
+  });
+  ask();
+}
+
+// -------------------------------------------------------------------- tabs
+
+function wireTabs() {
+  for (const node of document.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const select = (chosen) => {
+    for (const tab of tabs) {
+      const on = tab === chosen;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      byId(tab.getAttribute("aria-controls")).hidden = !on;
+    }
+    document.querySelector("main").scrollTop = 0;
+  };
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => select(tab));
+    tab.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!step) return;
+      const next = tabs[(index + step + tabs.length) % tabs.length];
+      select(next);
+      next.focus();
     });
-    row.append(kind, name, size, grab);
-    list.appendChild(row);
   }
 }
 
-async function renderRecent() {
-  const reply = await api.runtime.sendMessage({ cmd: "recent" });
-  const jobs = reply?.jobs ?? [];
-  if (!jobs.length) return;
-  document.getElementById("recent-section").hidden = false;
-  const list = document.getElementById("recent-list");
-  list.textContent = "";
-  for (const job of jobs) {
-    const row = document.createElement("li");
-    row.className = "recent-row";
-    row.tabIndex = 0;
-    row.setAttribute("role", "button");
-    row.addEventListener("click", () => void openGrabLine());
-    row.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      void openGrabLine();
-    });
-
-    const top = document.createElement("div");
-    top.className = "recent-top";
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = job.name || job.url;
-    const state = document.createElement("span");
-    state.className = "recent-status";
-    state.textContent = STATUS_LABEL[job.status] ?? job.status;
-    state.style.color = STATUS_COLOR[job.status] ?? "var(--accent)";
-    top.append(name, state);
-
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    const fill = document.createElement("span");
-    const pct =
-      job.status === "completed"
-        ? 100
-        : job.total
-          ? Math.round((job.downloaded / job.total) * 100)
-          : 0;
-    fill.style.width = `${pct}%`;
-    if (STATUS_COLOR[job.status]) fill.style.background = STATUS_COLOR[job.status];
-    bar.appendChild(fill);
-
-    row.append(top, bar);
-    list.appendChild(row);
-  }
+async function showShortcut() {
+  const commands = (await api.commands?.getAll?.()) ?? [];
+  const keys = commands.find((command) => command.name === "grab-page")?.shortcut;
+  if (!keys) return;
+  byId("shortcut").textContent = `Tip: press ${keys} to download the page you are on.`;
+  byId("shortcut").hidden = false;
 }
+
+// ---------------------------------------------------------------- settings
 
 async function wireToggles(tab) {
   const intercept = document.getElementById("toggle-intercept");
@@ -223,10 +363,14 @@ async function wireToggles(tab) {
     void api.storage.local.set({ intercept: intercept.checked });
   });
 
+  const hostname = /^https?:/i.test(tab?.url ?? "") ? new URL(tab.url).hostname : null;
+  document.getElementById("site-name").textContent = hostname ?? "Open a website to change this.";
+
   const { hoverButtons = true } = await api.storage.local.get("hoverButtons");
   hover.checked = hoverButtons;
   const reflectHover = () => {
-    overlay.disabled = images.disabled = !hover.checked;
+    images.disabled = !hover.checked;
+    overlay.disabled = !hover.checked || !hostname;
   };
   reflectHover();
   hover.addEventListener("change", () => {
@@ -254,11 +398,7 @@ async function wireToggles(tab) {
     void api.storage.local.set({ buttonCorner: cornerSelect.value });
   });
 
-  const hostname = tab?.url ? new URL(tab.url).hostname : null;
-  if (!hostname) {
-    overlay.disabled = true;
-    return;
-  }
+  if (!hostname) return;
   const { disabledSites = [] } = await api.storage.local.get("disabledSites");
   overlay.checked = !disabledSites.includes(hostname);
   overlay.addEventListener("change", async () => {
@@ -270,13 +410,15 @@ async function wireToggles(tab) {
 }
 
 (async () => {
-  const ver = document.getElementById("ext-version");
-  if (ver) ver.textContent = `v${api.runtime.getManifest().version}`;
+  document.getElementById("ext-version").textContent =
+    `GrabLine Connect ${api.runtime.getManifest().version}`;
+  wireTabs();
   const tab = await activeTab();
-  // Connected means the controls are ready; recent-job loading can be slow.
+  // The controls are ready before anything that waits for the app.
   await wireToggles(tab);
   await renderQuickActions(tab);
-  await renderStatus();
   if (tab) await renderMediaList(tab);
-  if (paired) await renderRecent();
+  void showShortcut();
+  await renderStatus();
+  startRecent();
 })();

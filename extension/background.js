@@ -347,50 +347,93 @@ registerMenus();
 // -------------------------------------------- collect images / links grab
 
 async function sendCollection(tab, collectCmd, hostType, frameId = 0) {
-  if (!tab?.id) return;
-  let reply = null;
+  const nothing = (reason) => ({ type: "error", message: reason, reason });
+  if (!tab?.id) return nothing("Open a website first.");
+  let page = null;
   try {
-    reply = await api.tabs.sendMessage(tab.id, { cmd: collectCmd }, { frameId });
+    page = await api.tabs.sendMessage(tab.id, { cmd: collectCmd }, { frameId });
   } catch {
-    return; // no content script on this page (browser UI, store pages …)
+    // No content script here: browser pages, add-on stores, or a tab that was
+    // already open when the extension was installed.
+    return nothing("GrabLine can't read this page. Reload it and try again.");
   }
-  const urls = reply?.urls ?? [];
-  if (!urls.length) return;
+  const urls = page?.urls ?? [];
+  if (!urls.length) {
+    return nothing(
+      hostType === "gallery" ? "No large images found on this page." : "No links found here.",
+    );
+  }
   try {
-    await api.runtime.sendNativeMessage(HOST_NAME, {
+    const reply = await api.runtime.sendNativeMessage(HOST_NAME, {
       type: hostType,
       urls,
       pageUrl: tab.url ?? null,
       pageTitle: tab.title ?? null,
     });
     await api.storage.session.set({ lastNativeError: null });
+    return reply ?? { type: "error", message: "empty reply from host" };
   } catch (error) {
-    await api.storage.session.set({ lastNativeError: error?.message ?? String(error) });
+    const detail = error?.message ?? String(error);
+    await api.storage.session.set({ lastNativeError: detail });
+    return { type: "error", message: detail, notPaired: true };
   }
 }
 
-api.contextMenus.onClicked.addListener(async (info, tab) => {
+// A right-click or a shortcut has no button to answer on, so the toolbar icon
+// says for a moment whether it worked, then shows the media count again.
+const BADGE_FLASH_MS = 2500;
+
+async function flashResult(tabId, reply) {
+  if (tabId == null) return;
+  const failed = !reply || reply.type === "error";
+  try {
+    await api.action.setBadgeBackgroundColor({ tabId, color: failed ? "#cf222e" : "#17783f" });
+    await api.action.setBadgeText({ tabId, text: failed ? "!" : "\u2713" });
+    await new Promise((resolve) => setTimeout(resolve, BADGE_FLASH_MS));
+    const key = `tab:${tabId}`;
+    const stored = await api.storage.session.get(key);
+    updateBadge(tabId, (stored[key] ?? []).length);
+  } catch {
+    /* the tab was closed meanwhile */
+  }
+}
+
+async function runMenuItem(info, tab) {
+  const frameId = info.frameId ?? 0;
   if (info.menuItemId === GALLERY_MENU_ID) {
-    await sendCollection(tab, "collectImages", "gallery", info.frameId ?? 0);
-    return;
+    return sendCollection(tab, "collectImages", "gallery", frameId);
   }
   if (info.menuItemId === LINKS_MENU_ID) {
-    await sendCollection(tab, "collectLinks", "links", info.frameId ?? 0);
-    return;
+    return sendCollection(tab, "collectLinks", "links", frameId);
   }
   if (info.menuItemId === SELECTION_MENU_ID) {
-    await sendCollection(tab, "collectSelection", "links", info.frameId ?? 0);
-    return;
+    return sendCollection(tab, "collectSelection", "links", frameId);
   }
-  if (info.menuItemId !== MENU_ID) return;
   const selected = (info.selectionText ?? "").trim();
   const url =
     info.linkUrl ??
     info.srcUrl ??
     (/^https?:\/\/\S+$/.test(selected) ? selected : null) ??
     info.pageUrl;
+  if (!url) return null;
   // A right-clicked link may be a login-gated file, so pass cookies along.
-  if (url) await sendToGrabLine(url, tab, { credentials: Boolean(info.linkUrl) });
+  return sendToGrabLine(url, tab, { credentials: Boolean(info.linkUrl) });
+}
+
+api.contextMenus.onClicked.addListener(async (info, tab) => {
+  await flashResult(tab?.id, await runMenuItem(info, tab));
+});
+
+// ----------------------------------------------------- keyboard shortcut
+
+api.commands?.onCommand.addListener(async (command) => {
+  if (command !== "grab-page") return;
+  const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) return;
+  const reply = /^https?:/i.test(tab.url ?? "")
+    ? await sendToGrabLine(tab.url, tab, { fallbackUrls: await sniffedUrlsFor(tab.id) })
+    : null;
+  await flashResult(tab.id, reply);
 });
 
 // ------------------------------------------------- network sniffer (F1.4)
@@ -403,6 +446,10 @@ const MEDIA_URL_PATTERN = /\.(m3u8|mpd|mp4|webm|mkv|mp3|m4a|flac|ogg|opus|wav|mo
 // Segment fetches (one every few seconds) would flood the list; the
 // manifest is the useful thing to grab, so segments are skipped.
 const SEGMENT_PATTERN = /\.(ts|m4s|aac)(\?|$)|(^video\/mp2t$)/i;
+
+const AUDIO_URL_PATTERN = /\.(mp3|m4a|flac|ogg|opus|wav)(\?|$)/i;
+// Clicks and beeps a site plays for its own buttons are not worth listing.
+const MIN_AUDIO_BYTES = 50_000;
 
 function headerValue(headers, name) {
   const found = (headers ?? []).find((h) => h.name.toLowerCase() === name);
@@ -425,10 +472,32 @@ function classify(details) {
   const isManifest = /mpegurl|dash\+xml/i.test(contentType) || /\.(m3u8|mpd)(\?|$)/i.test(url);
   if (isManifest) return { kind: "stream" };
   if (MEDIA_CONTENT_TYPES.test(contentType) || MEDIA_URL_PATTERN.test(url)) {
-    const length = Number(headerValue(details.responseHeaders, "content-length"));
-    return { kind: contentType.startsWith("audio/") ? "audio" : "video", size: length || null };
+    // A partial answer gives the whole file's size in Content-Range instead.
+    const range = headerValue(details.responseHeaders, "content-range");
+    const size = range
+      ? Number(range.split("/")[1])
+      : Number(headerValue(details.responseHeaders, "content-length"));
+    const audio = contentType ? contentType.startsWith("audio/") : AUDIO_URL_PATTERN.test(url);
+    if (audio && size > 0 && size < MIN_AUDIO_BYTES) return null;
+    return { kind: audio ? "audio" : "video", size: size || null };
   }
   return null;
+}
+
+// "Not modified" answers carry neither size nor type, so ask once more.
+async function sizeOf(url) {
+  try {
+    const reply = await fetch(url, { method: "HEAD", credentials: "omit" });
+    return (reply.ok && Number(reply.headers.get("content-length"))) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordUnchangedAudio(tabId, item) {
+  item.size = await sizeOf(item.url);
+  if (item.size && item.size < MIN_AUDIO_BYTES) return;
+  await recordMedia(tabId, item);
 }
 
 const mediaWriteQueues = new Map();
@@ -461,7 +530,9 @@ async function storeMedia(tabId, item) {
   // that's still being fetched (the reel you're watching, the stream that's
   // playing) stays current, while things you scrolled past sink and fall off
   // the small cap - so the list reflects what's playing now, not a history.
-  const items = (stored[key] ?? []).filter((existing) => existing.url !== item.url);
+  const known = (stored[key] ?? []).find((existing) => existing.url === item.url);
+  item.size ??= known?.size ?? null;
+  const items = (stored[key] ?? []).filter((existing) => existing !== known);
   items.unshift(item);
   const trimmed = items.slice(0, MAX_ITEMS_PER_TAB);
   await api.storage.session.set({ [key]: trimmed });
@@ -470,7 +541,7 @@ async function storeMedia(tabId, item) {
 
 function updateBadge(tabId, count) {
   api.action.setBadgeText({ tabId, text: count ? String(count) : "" });
-  api.action.setBadgeBackgroundColor({ tabId, color: "#0170fd" });
+  api.action.setBadgeBackgroundColor({ tabId, color: "#2563eb" });
 }
 
 // downloads.onCreated does not expose the request method in Chromium.
@@ -493,7 +564,10 @@ api.webRequest.onHeadersReceived.addListener(
     if (details.tabId < 0) return;
     const media = classify(details);
     if (!media) return;
-    void recordMedia(details.tabId, {
+    const record = details.statusCode === 304 && media.kind === "audio" && !media.size
+      ? recordUnchangedAudio
+      : recordMedia;
+    void record(details.tabId, {
       url: details.url,
       kind: media.kind,
       size: media.size ?? null,
@@ -844,6 +918,19 @@ const DOWNLOAD_CONTENT_TYPES = new Set([
   "application/x-apple-diskimage", "application/x-iso9660-image",
 ]);
 
+// Links a page marked "download" that were just clicked (address -> time).
+const clickedDownloadLinks = new Map();
+const CLICKED_LINK_TTL_MS = 15_000;
+
+function noteDownloadLink(url) {
+  if (!earlyTakeoverEnabled || typeof url !== "string") return;
+  const now = Date.now();
+  for (const [known, at] of clickedDownloadLinks) {
+    if (now - at > CLICKED_LINK_TTL_MS) clickedDownloadLinks.delete(known);
+  }
+  clickedDownloadLinks.set(url.split("#")[0], now);
+}
+
 function isDownloadResponse(details) {
   // Never grab POST exports, page API calls, playback, error pages, or a
   // redirect response. Only a successful, replayable file response qualifies.
@@ -855,7 +942,11 @@ function isDownloadResponse(details) {
   if (/^\s*attachment(?:\s*;|\s*$)/i.test(disposition)) return true;
   const contentType = (headerValue(details.responseHeaders, "content-type") || "")
     .split(";")[0].trim().toLowerCase();
-  return DOWNLOAD_CONTENT_TYPES.has(contentType);
+  if (DOWNLOAD_CONTENT_TYPES.has(contentType)) return true;
+  // A page instead of the file usually means a sign-in; the browser shows it.
+  const clicked = clickedDownloadLinks.get(details.url);
+  return clicked != null && Date.now() - clicked < CLICKED_LINK_TTL_MS &&
+    contentType !== "text/html";
 }
 
 async function interceptDownloadResponse(details) {
@@ -924,12 +1015,21 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })().then(sendResponse);
     return true; // async response
   }
+  if (message?.cmd === "download-link") {
+    noteDownloadLink(message.url);
+    return false;
+  }
   if (message?.cmd === "ping") {
     pingGrabLine().then(sendResponse);
     return true;
   }
-  if (message?.cmd === "recent") {
-    askGrabLine({ type: "recent", limit: 5 }).then(sendResponse);
+  if (message?.cmd === "collect") {
+    const images = message.what === "images";
+    tabForMessage(sender, message)
+      .then((tab) =>
+        sendCollection(tab, images ? "collectImages" : "collectLinks", images ? "gallery" : "links"),
+      )
+      .then(sendResponse);
     return true;
   }
   if (message?.cmd === "focus") {

@@ -1,6 +1,6 @@
 # GrabLine Connect store listing kit
 
-Reviewed against source version **1.32.15**, 14 November 2026. This is a submission
+Reviewed against extension version **1.34.2**, 27 December 2026. This is a submission
 reference, not a claim that every store currently publishes that version. Verify
 the live listing and current store requirements before each submission.
 
@@ -28,26 +28,45 @@ host. Never relax the allow-list to accept arbitrary extensions.
 
 ## Suggested listing text
 
-**Short description:** Send links and detected media to the GrabLine desktop
-download manager with hover buttons, context menus and a browser popup.
+**Summary:** Send videos, files and links from Firefox to GrabLine, the free
+download manager for Windows, macOS and Linux. Download a video, a whole page, all its
+links or all its images. Needs the free GrabLine app.
 
-**Long description:** GrabLine Connect pairs your browser with the free,
-AGPL-licensed GrabLine desktop app for Windows, macOS and Linux. Send a link,
-media page or selected URLs; collect page images/links; inspect detected media;
-and track app downloads from the browser. Quality selection, downloading and
-conversion happen in the desktop app. Image hover is opt-in, and hover/takeover
-preferences can be changed in the popup.
+**Description:**
 
-Download takeover is enabled by default. Chromium retains a paused browser
-fallback while the app downloads; Firefox can intercept eligible responses
-before a browser item exists. Generated blobs, POST exports and applicable
-verification-session downloads stay in the browser. A running app is required
-for automatic takeover. See the extension guide for recovery behaviour.
+> Send videos, files and links from Firefox to GrabLine, the free and open-source download manager for Windows, macOS and Linux.
+>
+> You need the free GrabLine app on your computer: https://grabline.github.io
+>
+> What you can do
+> • Hover over a video or audio player and click the GrabLine button
+> • Right-click any link, image, video or page and choose "Download with GrabLine"
+> • Open the toolbar popup to download the page, all its links or all its images
+> • See the video and audio files found on the page, and pick one
+> • Follow your latest downloads with live progress
+> • Press Alt+Shift+G to download the page you are on
+>
+> Files you click in Firefox can go straight to GrabLine while the app is open. This is on by default, and you can switch it off in the popup's Settings. If GrabLine is closed, Firefox downloads as usual.
+>
+> On YouTube and many other video sites, the app lets you choose the quality, save only the audio, or add subtitles. Other files download in several parts at once, and can be paused and resumed.
+>
+> How to connect it
+> 1. Install GrabLine from https://grabline.github.io and open it.
+> 2. Go to Settings, Browser Integration, and click Pair browsers.
+> 3. Open the GrabLine popup in Firefox. It should say Connected.
+>
+> Your privacy
+> The add-on passes the page address, page title, the link and, when a download needs them, that site's cookies to the GrabLine app on your own computer. Nothing is sent to the developers. There are no accounts, ads or tracking.
+>
+> GrabLine does not bypass copy protection (DRM) or paywalls. Only download what you have the right to.
 
-The desktop app is required. Communication with it uses Native Messaging;
-GrabLine Connect does not require a GrabLine account, run ads or send usage
-analytics. Media availability depends on the site and your access. GrabLine does
-not bypass DRM or account restrictions.
+## Data shown at install (Firefox)
+
+Mozilla's policies count data handed to a native application as transmission, even
+though it stays on the computer. The manifest therefore declares
+`browsingActivity` (page and download addresses) and `websiteContent` (page titles,
+links and matching cookies), never `none`. Existing users are asked to accept them
+when they update.
 
 ## Permission justifications
 
@@ -66,6 +85,7 @@ when completing store forms:
 | `downloads.shelf` / `downloads.ui`, Chromium only | Control download UI where the browser exposes it |
 | `cookies` | Include matching session context when handing selected downloads to the app |
 | `tabs` | Current page URL/title and per-tab media/actions |
+| `commands` (no prompt) | Alt+Shift+G downloads the current page |
 | Content scripts on permitted sites | Hover buttons and page image/link collection |
 
 Data sent through the host remains local at handoff; the desktop app then makes

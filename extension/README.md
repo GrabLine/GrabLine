@@ -7,9 +7,10 @@ managed downloads run in GrabLine. Start with the
 
 <img src="../docs/screenshots/extension-popup.png" width="340" alt="The GrabLine Connect popup listing videos, audio and subtitles found on a page, with recent downloads" />
 
-The popup shows whether GrabLine is connected, the media found in the current tab
-with a download button for each, your recent downloads and the hover-button and
-takeover switches.
+The popup has three tabs, like the phone app. **This page** downloads the page, all
+its links or images, a pasted link, or any media found on it. **Downloads** shows
+the latest downloads and their live progress. **Settings** holds the takeover,
+page-button and progress switches.
 
 ## Install and pair
 
@@ -36,19 +37,22 @@ The native host allow-list must include the extension's actual identity; do not
 relax it to accept arbitrary extensions.
 
 Open the popup to inspect status. **Connected** means the host sees the app;
-**app not running** means the host answers but the GUI is closed; **not paired**
+**App is closed** means the host answers but the GUI is closed; **Not connected**
 means native-host discovery/registration failed. Explicit download handoffs can
 queue for next launch, while takeover requires a running app. Open GrabLine/Open
 Settings focuses a running app; launch it first if it is closed.
 
 ## Actions and preferences
 
-- Popup: Open GrabLine, Open Settings, Grab This Tab, paste/send a URL, detected
-  media and recent downloads.
+- Popup: open GrabLine or its settings, download this page, all links or all
+  images, paste a URL, detected media, and the latest downloads with live progress.
+- Keyboard: Alt+Shift+G downloads the current page. Browsers let you change it on
+  their extension shortcuts page.
 - Hover: video/audio buttons, opt-in image buttons, master/per-site switches,
   four corner positions and progress display.
 - Context menu: send a link/image/media/page or selected URLs; collect images
-  or links into the app's selection dialog before Download All.
+  or links into the app's selection dialog before Download All. The toolbar icon
+  shows a tick when it worked and a red mark when it did not.
 - Media discovery: list response-derived files and HLS/DASH streams for the tab.
   Discovery is not a guarantee that a protected or expired stream will download.
 

@@ -70,27 +70,32 @@ Deno.test("a download GrabLine never took or that failed goes back to the browse
 function popupParts(reply) {
   const start = popup.indexOf("function showNotice");
   const end = popup.indexOf("async function renderQuickActions");
-  const notice = { textContent: "", hidden: true };
+  const notice = { textContent: "", hidden: true, scrollIntoView() {} };
   const window = { closed: false, close() { this.closed = true; } };
   const parts = new Function(
-    "document", "grablineSend", "window", "setTimeout",
+    "byId", "grablineSend", "window", "setTimeout", "icon",
     popup.slice(start, end) + "return { openGrabLine, sendFrom };",
-  )({ getElementById: () => notice }, async () => reply, window, () => {});
+  )(() => notice, async () => reply, window, () => {}, (name) => name);
   return { ...parts, notice, window };
 }
-const newButton = () => ({ textContent: "Send", disabled: false, classList: { toggle() {}, remove() {} } });
+const newButton = () => ({
+  childNodes: ["Send"],
+  disabled: false,
+  classList: { contains: () => false, add() {}, remove() {} },
+  replaceChildren(...nodes) { this.childNodes = nodes; },
+});
 
 Deno.test("the popup says Sent only when GrabLine took the link", async () => {
   for (const [reply, label, hidden] of [
     [{ type: "queued", appRunning: true }, "Sent", true],
     [{ type: "queued", appRunning: false }, "Sent", false],
-    [{ type: "error", message: "no" }, "Failed", false],
-    [null, "Failed", false],
+    [{ type: "error", message: "no" }, "Not sent", false],
+    [null, "Not sent", false],
   ]) {
     const { sendFrom, notice } = popupParts(reply);
     const button = newButton();
     assertEquals(await sendFrom(button, {}), label === "Sent");
-    assertEquals([button.textContent, notice.hidden], [label, hidden]);
+    assertEquals([button.childNodes[0], notice.hidden], [label, hidden]);
   }
 });
 
