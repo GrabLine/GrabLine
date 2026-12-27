@@ -1,6 +1,6 @@
 # Privacy policy: GrabLine and GrabLine Connect
 
-Last reviewed: **27 December 2026**, against version **1.34.1** and GrabLine Connect **1.34.3**.
+Last reviewed: **27 December 2026**, against version **1.34.3** and GrabLine Connect **1.34.3**.
 
 GrabLine does not run ads, collect usage analytics or require a GrabLine account.
 There is no author-operated service receiving your download history. The app
