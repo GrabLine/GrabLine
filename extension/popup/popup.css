@@ -1,307 +1,493 @@
-/* GrabLine Connect popup - colors mirror the desktop app's design tokens
-   (app/ui/design.py) so the extension and app read as one product. */
+/* GrabLine Connect popup. Laid out like the phone app: a title bar, cards, and
+   tabs along the bottom. Colours, type and corners are the values of
+   app/ui/design.py; keep the two in step. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-weight: 400 700;
+  src: url("../fonts/ibm-plex-sans-var.woff2") format("woff2");
+}
+
 :root {
+  color-scheme: light dark;
   --bg: #f3f5f9;
   --surface: #ffffff;
   --surface2: #f5f7fa;
+  --bar: #eaeef4;
+  --hover: #eef3fb;
+  --selected: #d3dff7;
   --border: #dbe0ea;
+  --control: #7f8ba0;
   --text: #161b24;
   --text2: #4b5563;
-  --text3: #5f6a7b;
-  --accent: #0170fd;
-  --accent-hover: #015bd3;
-  --accent-dim: rgba(1, 112, 253, 0.12);
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-text: #1d4ed8;
   --accent-on: #ffffff;
-  --ok: #17783f;
+  --done: #17783f;
+  --queued: #4566ab;
+  --quiet: #5f6572;
+  --failed: #cf222e;
   --caution: #8a5a00;
-  --warn: #cf222e;
-  --row-hover: #eef3fb;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #181a1f;
-    --surface: #1f2228;
-    --surface2: #262a31;
-    --border: #333944;
-    --text: #dfe3ea;
-    --text2: #9aa3b2;
-    --text3: #8b95a7;
-    --accent: #3d8dfd;
-    --accent-hover: #66a6ff;
-    --accent-dim: rgba(61, 141, 253, 0.18);
-    --ok: #3fb950;
-    --caution: #d29922;
-    --warn: #f85149;
-    --row-hover: #2a2f38;
+    --bg: #07090e;
+    --surface: #121821;
+    --surface2: #182030;
+    --bar: #0c1018;
+    --hover: #172033;
+    --selected: #14284f;
+    --border: #1e2736;
+    --control: #6b7890;
+    --text: #e8eef8;
+    --text2: #a4b0c4;
+    --accent-text: #86aaff;
+    --done: #3fb950;
+    --queued: #6b93e8;
+    --quiet: #8b95a7;
+    --failed: #ff6a61;
+    --caution: #d4a72c;
   }
 }
 
 * {
   box-sizing: border-box;
 }
-html {
-  /* Reserve the scrollbar's width so it never sits on top of the content
-     (which was clipping the recent-download status and the controls). */
-  scrollbar-gutter: stable;
-  background: var(--bg);
+[hidden] {
+  display: none !important;
 }
 body {
-  width: 340px;
+  display: flex;
+  flex-direction: column;
+  width: 368px;
+  height: 540px;
   margin: 0;
-  font: 13px/1.45 system-ui, sans-serif;
+  font: 13px/1.45 "IBM Plex Sans", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
 }
+h1,
+h2,
+p,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+ul {
+  list-style: none;
+}
+.muted {
+  font-size: 12px;
+  color: var(--text2);
+}
+.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+a {
+  color: var(--accent-text);
+}
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
 
+/* title bar */
 header {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 8px 10px 12px;
 }
-header strong {
+h1 {
+  font-size: 17px;
   font-weight: 600;
 }
-.version {
-  font-size: 11px;
-  color: var(--text3);
-  font-weight: 500;
-}
 .status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
   font-size: 12px;
-  color: var(--text3);
+  font-weight: 500;
+  color: var(--quiet);
+}
+.status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .status.ok {
-  color: var(--ok);
+  color: var(--done);
 }
 .status.warn {
   color: var(--caution);
 }
 .status.bad {
-  color: var(--warn);
+  color: var(--failed);
+}
+
+/* content: the only part that scrolls */
+main {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 12px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+h2 {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .help {
-  padding: 10px 12px;
-  font-size: 12px;
+  margin-bottom: 10px;
+  padding: 12px;
+}
+.help h2 {
+  margin: 0 0 6px;
+  color: var(--text);
+}
+.help ol {
+  margin-bottom: 12px;
+  padding-left: 18px;
   color: var(--text2);
-  background: var(--surface2);
-  border-bottom: 1px solid var(--border);
 }
-section {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
+.help .row {
+  gap: 14px;
 }
-h2 {
-  margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text3);
-}
-
-/* quick actions */
-.actions {
-  display: flex;
-  gap: 6px;
-}
-.actions button {
-  flex: 1;
-}
-.paste-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-.paste-row input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  font: inherit;
+.notice {
+  margin-bottom: 10px;
+  padding: 8px 12px;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
 }
-.paste-row input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-/* lists (media + recent) */
-ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 220px;
-  overflow-y: auto;
-}
-li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
-}
-li:last-child {
-  border-bottom: none;
-}
-li.empty {
-  color: var(--text3);
-  border: none;
-  padding: 4px 0;
-}
-.kind {
-  flex: none;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: var(--accent-dim);
-  color: var(--accent);
-}
-.name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.size {
-  flex: none;
-  font-size: 11px;
-  color: var(--text3);
-}
-
-/* recent-download rows: name + thin progress bar + percent */
-.recent-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 5px;
-  cursor: pointer;
-}
-.recent-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.recent-status {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-}
-.bar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--border);
-  overflow: hidden;
-}
-.bar > span {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--accent);
+.notice.bad {
+  color: var(--failed);
 }
 
 /* buttons */
 button {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 12px;
   font: inherit;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 6px 10px;
-  background: var(--surface);
-  color: var(--text);
   cursor: pointer;
 }
 button:hover {
-  background: var(--row-hover);
+  background: var(--hover);
   border-color: var(--accent);
 }
-button.primary,
-li button {
+button.primary {
+  color: var(--accent-on);
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-on);
 }
-button.primary:hover,
-li button:hover {
+button.primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
 button:disabled {
-  color: var(--text3);
+  color: var(--quiet);
   background: var(--surface2);
   border-color: var(--border);
   cursor: default;
 }
-li button.done {
-  background: var(--ok);
-  border-color: var(--ok);
-  color: var(--accent-on);
+button.done:disabled {
+  color: var(--done);
+}
+button.failed:disabled {
+  color: var(--failed);
+}
+button.icon-button {
+  width: 32px;
+  padding: 0;
+  color: var(--accent-text);
+  background: none;
+  border-color: transparent;
+}
+button.icon-button:hover {
+  background: var(--hover);
 }
 
-/* footer preferences */
-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 12px;
-  font-size: 12px;
-}
-label {
+/* paste box: one field with its button inside, as in the phone app */
+.paste-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-}
-label.field {
-  justify-content: space-between;
-}
-select {
-  font: inherit;
-  color: var(--text);
+  padding: 3px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 6px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
 }
-select:focus {
-  outline: none;
-  border-color: var(--accent);
+.paste-row:focus-within {
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 1px var(--accent-text);
 }
-input[type="checkbox"] {
-  accent-color: var(--accent);
-}
-.settings-link {
-  padding: 10px 12px;
-  text-align: center;
-}
-.settings-link button {
-  color: var(--accent);
+.paste-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  font: inherit;
+  color: inherit;
   background: none;
   border: none;
-  padding: 2px 6px;
-  font-size: 12px;
+  outline: none;
 }
-.settings-link button:hover {
-  text-decoration: underline;
+.paste-row input::placeholder {
+  color: var(--text2);
+  opacity: 1;
+}
+.paste-row button {
+  color: var(--accent-text);
+  background: none;
+  border-color: transparent;
+}
+.paste-row button:hover {
+  background: var(--hover);
 }
 
-.help a {
-  color: var(--accent);
+/* the page itself */
+.page-card {
+  margin-top: 10px;
+  padding: 12px;
 }
-.notice {
-  margin: 0 0 8px;
+.page-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.wide {
+  width: 100%;
+  margin: 10px 0 8px;
+}
+.pair button {
+  flex: 1;
+}
+
+/* lists of files */
+li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 8px 8px 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+li > .icon {
+  color: var(--text2);
+}
+.help li {
+  display: list-item;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+}
+li.empty {
+  padding: 14px 12px;
+  color: var(--text2);
+}
+.file {
+  flex: 1;
+  min-width: 0;
+}
+.name {
+  display: block;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta {
+  display: flex;
+  gap: 10px;
   font-size: 12px;
-  color: var(--warn);
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.recent-status {
+  font-weight: 500;
+}
+.recent-row {
+  padding-right: 12px;
+  cursor: pointer;
 }
 .recent-row:hover {
-  background: var(--row-hover);
+  background: var(--hover);
 }
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.bar {
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  background: var(--border);
+  border-radius: 2px;
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* settings */
+.group label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.group label + label {
+  border-top: 1px solid var(--border);
+}
+.group label:has(:disabled) {
+  color: var(--quiet);
+  cursor: default;
+}
+small {
+  display: block;
+  font-size: 12px;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+input[role="switch"] {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  border: 1.5px solid var(--control);
+  border-radius: 10px;
+  cursor: inherit;
+  transition: background 0.12s;
+}
+input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 11px;
+  height: 11px;
+  background: var(--control);
+  border-radius: 50%;
+  transition: transform 0.12s;
+}
+input[role="switch"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[role="switch"]:checked::after {
+  background: var(--accent-on);
+  transform: translateX(16px);
+}
+input[role="switch"]:disabled {
+  opacity: 0.45;
+}
+select {
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--control);
+  border-radius: 6px;
+}
+#shortcut {
+  margin-top: 14px;
+}
+.about {
+  justify-content: space-between;
+  margin-top: 14px;
+}
+.version {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+/* tabs along the bottom */
+nav {
+  display: flex;
+  flex: none;
+  padding: 6px 8px;
+  background: var(--bar);
+  border-top: 1px solid var(--border);
+}
+nav button {
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text2);
+  background: none;
+  border: none;
+}
+nav button:hover {
+  background: none;
+}
+nav .icon {
+  box-sizing: content-box;
+  padding: 4px 18px;
+  border-radius: 12px;
+}
+nav button:hover .icon {
+  background: var(--hover);
+}
+nav button[aria-selected="true"] {
+  color: var(--accent-text);
+}
+nav button[aria-selected="true"] .icon {
+  background: var(--selected);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+#view-settings > h2:first-child {
+  margin-top: 4px;
 }

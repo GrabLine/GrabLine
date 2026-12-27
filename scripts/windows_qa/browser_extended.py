@@ -139,7 +139,7 @@ with case("BROWSER-PROGRESS-REAL", "actual toolbar + real browser + native host"
     done = False
     while time.monotonic() < deadline:
         texts = command("shadow_text")
-        seen += [text for text in texts if " · " in text and ("%" in text or "Done" in text)]
+        seen += [text for text in texts if "%" in text or "Completed" in text]
         with sqlite3.connect(database) as db:
             row = db.execute(
                 "select id,status from jobs where url like '%progress-real' order "
@@ -147,7 +147,7 @@ with case("BROWSER-PROGRESS-REAL", "actual toolbar + real browser + native host"
             ).fetchone()
         if row:
             job_id = row[0]
-        if row and row[1] == "completed" and any("Done ·" in text for text in seen):
+        if row and row[1] == "completed" and any("Completed:" in text for text in seen):
             done = True
             break
         time.sleep(0.2)

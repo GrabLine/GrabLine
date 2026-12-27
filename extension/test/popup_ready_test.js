@@ -47,8 +47,9 @@ Deno.test("popup preferences save once connected even while recent jobs are load
     "renderStatus",
     "renderQuickActions",
     "renderMediaList",
-    "renderRecent",
-    "paired",
+    "wireTabs",
+    "showShortcut",
+    "startRecent",
     `
       ${source.slice(source.indexOf("async function wireToggles"))}
     `,
@@ -62,8 +63,9 @@ Deno.test("popup preferences save once connected even while recent jobs are load
     },
     async () => {},
     async () => {},
+    () => {},
     () => recent,
-    true,
+    () => {},
   );
   for (let i = 0; i < 100 && !connected; i++) await Promise.resolve();
   assertEquals(connected, true);

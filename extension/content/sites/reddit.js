@@ -1,8 +1,8 @@
-// GrabLine Connect - Reddit site module.
+// GrabLine Connect: Reddit site module.
 //
 // Native posts keep <video> inside shreddit-player's open Shadow DOM, so the
 // generic overlay's elementsFromPoint never sees a media element. Link posts
-// (r/videos → YouTube) often have no <video> at all until you click - just a
+// (r/videos to YouTube) often have no <video> at all until you click, just a
 // thumbnail. This module shows the button on the player / media region and
 // hands the post permalink to the app; yt-dlp resolves the real media.
 // Fail-silent by design: if Reddit's DOM churns, right-click and paste keep
@@ -44,7 +44,7 @@
         if (url) return { anchor: player, url };
       }
       if (!post || !isMediaPost(post)) return null;
-      // Only the media region - not the title, votes, or sidebar chrome.
+      // Only the media region, not the title, votes, or sidebar chrome.
       const zone = closestDeep(target, MEDIA_ZONE);
       if (!zone && !(target instanceof HTMLImageElement) && target.tagName !== "IMG") {
         return null;

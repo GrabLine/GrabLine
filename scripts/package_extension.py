@@ -30,6 +30,7 @@ _SHIPPED_GLOBS = (
     "content/**/*.js",
     "popup/**/*",
     "icons/*.png",
+    "fonts/*",
 )
 
 

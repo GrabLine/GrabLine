@@ -1,88 +1,122 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
+    <title>GrabLine</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header>
-      <img src="../icons/icon32.png" alt="" width="20" height="20" />
-      <strong>GrabLine</strong>
-      <span id="ext-version" class="version"></span>
-      <span id="status" class="status" role="status">checking…</span>
+      <img src="../icons/icon48.png" alt="" width="24" height="24" />
+      <h1>GrabLine</h1>
+      <span id="status" class="status" role="status">Checking</span>
+      <button id="open-app" class="icon-button" type="button" title="Open GrabLine" aria-label="Open GrabLine" data-icon="open"></button>
     </header>
 
-    <section id="pairing-help" class="help" hidden>
-      GrabLine is not connected to this browser yet. Open the GrabLine app and
-      go to Settings, Browser Integration, <strong>Pair browsers</strong>. Then
-      close and reopen this window. No app yet?
-      <a href="https://github.com/GrabLine/GrabLine/releases" target="_blank"
-        rel="noreferrer">Download GrabLine</a>.
-    </section>
+    <main>
+      <section id="pairing-help" class="panel help" hidden>
+        <h2>Connect GrabLine to this browser</h2>
+        <ol>
+          <li>Open GrabLine on your computer.</li>
+          <li>Go to Settings, Browser Integration.</li>
+          <li>Click <strong>Pair browsers</strong>.</li>
+        </ol>
+        <div class="row">
+          <button id="pair-retry" type="button" class="primary">Check again</button>
+          <a href="https://grabline.github.io/" target="_blank" rel="noreferrer">Get the free app</a>
+        </div>
+      </section>
 
-    <section>
       <p id="notice" class="notice" role="alert" hidden></p>
-      <div class="actions">
-        <button id="open-app" class="primary">Open GrabLine</button>
-        <button id="grab-tab">Grab this tab</button>
+
+      <div id="view-page" role="tabpanel" aria-labelledby="tab-page">
+        <form id="paste-form" class="paste-row" novalidate>
+          <input id="paste-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Link to download" placeholder="Paste or type a link" />
+          <button id="paste-send" type="submit">Download</button>
+        </form>
+
+        <section class="panel page-card">
+          <p id="page-title" class="page-title"></p>
+          <p id="page-host" class="muted"></p>
+          <button id="grab-tab" type="button" class="primary wide" data-icon="download">Download this page</button>
+          <div class="row pair">
+            <button id="grab-links" type="button" data-icon="link">All links</button>
+            <button id="grab-images" type="button" data-icon="t-image">All images</button>
+          </div>
+        </section>
+
+        <h2 id="media-heading">Found on this page</h2>
+        <ul id="media-list" aria-labelledby="media-heading">
+          <li class="empty">No video or audio files found yet. To get a video on this page, click Download this page.</li>
+        </ul>
       </div>
-      <div class="paste-row">
-        <input id="paste-url" type="url" aria-label="Link to download" placeholder="Paste a link to download" />
-        <button id="paste-send">Send</button>
+
+      <div id="view-downloads" role="tabpanel" aria-labelledby="tab-downloads" hidden>
+        <ul id="recent-list" aria-label="Latest downloads">
+          <li class="empty">No downloads yet. Your latest ones show up here.</li>
+        </ul>
       </div>
-    </section>
 
-    <section>
-      <h2>Media in this tab</h2>
-      <ul id="media-list">
-        <li class="empty">No media detected in this tab yet.</li>
-      </ul>
-    </section>
+      <div id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+        <h2>Browser downloads</h2>
+        <div class="panel group">
+          <label>
+            <span>Download files with GrabLine<small>Files you click in the browser go to the app while it is open.</small></span>
+            <input type="checkbox" role="switch" id="toggle-intercept" checked />
+          </label>
+        </div>
 
-    <section id="recent-section" hidden>
-      <h2>Recent downloads</h2>
-      <ul id="recent-list"></ul>
-    </section>
+        <h2>Download button on pages</h2>
+        <div class="panel group">
+          <label>
+            <span>Show it on videos and audio</span>
+            <input type="checkbox" role="switch" id="toggle-hover" checked />
+          </label>
+          <label>
+            <span>Show it on this site<small id="site-name"></small></span>
+            <input type="checkbox" role="switch" id="toggle-overlay" checked />
+          </label>
+          <label>
+            <span>Show it on large images too</span>
+            <input type="checkbox" role="switch" id="toggle-images" />
+          </label>
+          <label>
+            <span>Position</span>
+            <select id="button-corner">
+              <option value="top-right">Top right</option>
+              <option value="top-left">Top left</option>
+              <option value="bottom-right">Bottom right</option>
+              <option value="bottom-left">Bottom left</option>
+            </select>
+          </label>
+        </div>
 
-    <footer>
-      <label>
-        <input type="checkbox" id="toggle-intercept" checked />
-        Take over browser downloads
-      </label>
-      <label>
-        <input type="checkbox" id="toggle-hover" checked />
-        Show hover download buttons
-      </label>
-      <label>
-        <input type="checkbox" id="toggle-overlay" checked />
-        Hover button on this site
-      </label>
-      <label>
-        <input type="checkbox" id="toggle-images" />
-        Hover button on images too
-      </label>
-      <label>
-        <input type="checkbox" id="toggle-pill" />
-        Show download progress on the page
-      </label>
-      <label class="field">
-        Button position
-        <select id="button-corner">
-          <option value="top-right">Top right</option>
-          <option value="top-left">Top left</option>
-          <option value="bottom-right">Bottom right</option>
-          <option value="bottom-left">Bottom left</option>
-        </select>
-      </label>
-    </footer>
+        <h2>Progress</h2>
+        <div class="panel group">
+          <label>
+            <span>Show download progress on the page</span>
+            <input type="checkbox" role="switch" id="toggle-pill" />
+          </label>
+        </div>
 
-    <div class="settings-link">
-      <button id="open-settings" type="button">Open GrabLine settings</button>
-    </div>
+        <p id="shortcut" class="muted" hidden></p>
+        <div class="row about">
+          <button id="open-settings" type="button">Open app settings</button>
+          <span id="ext-version" class="version"></span>
+        </div>
+      </div>
+    </main>
+
+    <nav role="tablist" aria-label="Sections">
+      <button id="tab-page" type="button" role="tab" aria-controls="view-page" aria-selected="true" data-icon="globe">This page</button>
+      <button id="tab-downloads" type="button" role="tab" aria-controls="view-downloads" aria-selected="false" tabindex="-1" data-icon="download">Downloads</button>
+      <button id="tab-settings" type="button" role="tab" aria-controls="view-settings" aria-selected="false" tabindex="-1" data-icon="settings">Settings</button>
+    </nav>
 
     <script src="../content/lib/messaging.js"></script>
     <script src="../content/lib/format.js"></script>
     <script src="../content/lib/naming.js"></script>
+    <script src="icons.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

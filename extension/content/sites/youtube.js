@@ -1,4 +1,4 @@
-// GrabLine Connect - YouTube site module (F1.3, first slice).
+// GrabLine Connect: YouTube site module (F1.3, first slice).
 //
 // A hover button on video thumbnails (home, search, channels, sidebar, playlists,
 // Shorts shelf) so a video can be grabbed without opening it. Clicking hands
@@ -6,9 +6,8 @@
 // shared button (content/sites/button.js) keeps the button alive while YouTube's
 // inline hover-preview player covers the thumbnail.
 //
-// DELIBERATELY ISOLATED: every selector lives in THUMBNAIL_ANCHORS below.
-// When YouTube's DOM churns, this file is the whole blast radius - worst
-// case the thumbnail button pauses while right-click and paste still work.
+// Every selector lives in THUMBNAIL_ANCHORS below. If YouTube changes its pages,
+// only the thumbnail button can break; right-click and paste still work.
 
 (() => {
   // Anchors that wrap a video thumbnail. The specific classes come first for
@@ -22,13 +21,13 @@
     "a[href*='/watch?v=']",
     "a[href^='/shorts/']",
   ].join(", ");
-  // The player on a watch/Shorts page gets the same button - the page URL is
+  // The player on a watch/Shorts page gets the same button: the page URL is
   // the video URL there, and the quality panel beats a blind instant grab.
   const PLAYERS = "#movie_player, .html5-video-player";
   const MEDIA_PAGES = /^\/(watch|shorts\/|live\/)/;
 
   // music.youtube.com is a different app on the same domain: song links use
-  // relative "watch?v=…" hrefs, and the bottom player bar plays whatever
+  // relative "watch?v=..." hrefs, and the bottom player bar plays whatever
   // /watch URL the page is on. MP3 in the quality panel is the point here.
   const IS_MUSIC = location.hostname === "music.youtube.com";
   const MUSIC_ANCHORS = "a[href*='watch?v=']";
