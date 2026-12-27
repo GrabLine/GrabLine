@@ -1,4 +1,4 @@
-// GrabLine Connect - element sniffer + hover button (F1.2).
+// GrabLine Connect: element sniffer + hover button (F1.2).
 //
 // One floating button, hosted in a closed shadow root so page CSS can't touch
 // it. Shown when the pointer rests on a <video>, <audio>, or big-enough
@@ -10,8 +10,8 @@
   const MIN_IMAGE_SIZE = 200;
   const HIDE_DELAY_MS = 350;
 
-  // The hover button's chrome - icons, logo, colours, positioning, feedback -
-  // is shared with the site-module button in content/lib/button-kit.js so the
+  // The hover button's icons, logo, colours, positioning and feedback
+  // are shared with the site-module button in content/lib/button-kit.js so the
   // two can't drift. This file owns only when the generic button appears and
   // how it follows the media.
   const kit = globalThis.grablineButtonKit;
@@ -61,7 +61,7 @@
 
   // Which corner of the hovered element the button sits in (popup setting).
   let corner = "top-right";
-  // The on-page progress pill is off by default - the app window and tray
+  // The on-page progress pill is off by default: the app window and tray
   // already show progress. Opt in from the popup.
   let pagePillEnabled = false;
 
@@ -114,7 +114,7 @@
   function attachHost() {
     // Attach to <html>, not <body>. A `position: fixed` element is positioned
     // relative to the nearest ancestor with a transform/filter/perspective, not
-    // the viewport - and many sites transform <body> (page transitions, zoom,
+    // the viewport, and many sites transform <body> (page transitions, zoom,
     // reels feeds), which threw the button to wrong, "weird angle" positions.
     // <html> is far less likely to be transformed, so fixed means fixed.
     const root = document.documentElement;
@@ -130,7 +130,7 @@
     }
     // blob:/data: sources can't be fetched outside the page. Send the page
     // URL (the Smart Engine may know the site) and flag it so the background
-    // attaches the streams the sniffer saw in this tab as fallbacks - on
+    // attaches the streams the sniffer saw in this tab as fallbacks. On
     // no-name streaming sites the sniffed .m3u8 IS the movie.
     if (!src || !/^https?:/.test(src)) return { url: location.href, fromPage: true };
     return { url: src, fromPage: false };
@@ -140,7 +140,7 @@
     const rule = siteRule();
     if (element instanceof HTMLMediaElement) {
       // A video with no source at all and no buffered data is a placeholder or
-      // an ad slot that isn't playing anything grabbable - showing the button
+      // an ad slot that isn't playing anything grabbable. Showing the button
       // there is the "appears on media but says not downloadable" complaint.
       // A real player (including blob/MSE streaming) has a currentSrc or has
       // loaded data (readyState >= HAVE_CURRENT_DATA), so this keeps those.
@@ -191,7 +191,7 @@
   }
 
   // Keep the button glued to its media while shown. Native scrolling fires
-  // "scroll", but reels/shorts feeds move with CSS transforms that don't - so
+  // "scroll", but reels/shorts feeds move with CSS transforms that don't, so
   // we re-read the target's box every frame. The loop stops the instant the
   // button hides, so it only runs during an actual hover.
   let followId = 0;
@@ -248,7 +248,7 @@
           const full = new URL(href, location.href).toString();
           if (IMAGE_HREF.test(full)) url = full;
         } catch {
-          /* unparsable href - keep the img src */
+          /* unparsable href: keep the img src */
         }
       }
       if (seen.has(url)) continue;
@@ -277,27 +277,37 @@
     "gap: 6px",
   ].join(";");
   pillShadow.appendChild(pillStack);
-  const pillRows = new Map(); // url -> { row, timer }
+  const pillRows = new Map(); // url -> { row, label, fill, timer }
   const { humanBytes } = globalThis.grablineFormat;
 
   function pillRowFor(url) {
     let entry = pillRows.get(url);
     if (!entry) {
+      // The PC app's dark card: name and state above a thin progress bar.
       const row = document.createElement("div");
       row.style.cssText = [
-        "max-width: 340px",
-        "padding: 8px 14px",
+        "box-sizing: border-box",
+        "width: 280px",
+        "max-width: calc(100vw - 32px)",
+        "padding: 9px 12px 10px",
+        "border: 1px solid #2a3547",
         "border-radius: 8px",
-        "background: rgba(31,34,40,.96)",
-        "color: #fff",
-        "font: 500 12px/1.3 system-ui, sans-serif",
-        "box-shadow: 0 2px 8px rgba(0,0,0,.35)",
-        "overflow: hidden",
-        "text-overflow: ellipsis",
-        "white-space: nowrap",
+        "background: #121821",
+        "color: #e8eef8",
+        "font: 500 12px/1.4 'IBM Plex Sans', system-ui, sans-serif",
+        "box-shadow: 0 4px 14px rgba(0,0,0,.35)",
       ].join(";");
+      const label = document.createElement("div");
+      label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      const track = document.createElement("div");
+      track.style.cssText =
+        "height:4px;margin-top:7px;border-radius:2px;overflow:hidden;background:#2a3547";
+      const fill = document.createElement("div");
+      fill.style.cssText = "height:100%;width:0;border-radius:2px";
+      track.appendChild(fill);
+      row.append(label, track);
       pillStack.appendChild(row);
-      entry = { row, timer: 0 };
+      entry = { row, label, fill, timer: 0 };
       pillRows.set(url, entry);
     }
     return entry;
@@ -316,14 +326,22 @@
 
   function pillText(job) {
     const name = job.name ?? "download";
-    if (job.status === "completed") return `Done · ${name}`;
-    if (job.status === "failed") return `Failed · ${name}`;
-    if (job.status === "paused") return `Paused · ${name}`;
+    if (job.status === "completed") return `Completed: ${name}`;
+    if (job.status === "failed") return `Failed: ${name}`;
+    if (job.status === "paused") return `Paused: ${name}`;
     if (job.total && job.downloaded != null) {
-      return `${Math.min(100, Math.round((job.downloaded / job.total) * 100))}% · ${name}`;
+      return `${Math.min(100, Math.round((job.downloaded / job.total) * 100))}% ${name}`;
     }
-    if (job.downloaded) return `${humanBytes(job.downloaded)} · ${name}`;
-    return `Starting · ${name}`;
+    if (job.downloaded) return `${humanBytes(job.downloaded)} ${name}`;
+    return `Starting: ${name}`;
+  }
+
+  const PILL_COLORS = { completed: "#3fb950", failed: "#ff6a61", paused: "#8b95a7" };
+
+  function pillPercent(job) {
+    if (job.status === "completed" || job.status === "failed") return 100;
+    if (!job.total) return 0;
+    return Math.min(100, Math.round(((job.downloaded ?? 0) / job.total) * 100));
   }
 
   function renderProgress(items) {
@@ -335,8 +353,10 @@
         continue;
       }
       const entry = pillRowFor(job.url);
-      entry.row.textContent = pillText(job);
-      entry.row.title = job.url;
+      entry.label.textContent = pillText(job);
+      entry.label.title = job.name ?? job.url;
+      entry.fill.style.width = `${pillPercent(job)}%`;
+      entry.fill.style.background = PILL_COLORS[job.status] ?? "#2563eb";
       if (job.status === "completed") dropPill(job.url, 5000);
       if (job.status === "failed") dropPill(job.url, 8000);
     }
@@ -421,7 +441,7 @@
   //
   // Also walk open Shadow DOM: Reddit's shreddit-player (and similar hosts)
   // keep the real <video> inside a shadow root, and elementsFromPoint only
-  // returns the host - without this the hover button never appears there.
+  // returns the host. Without this the hover button never appears there.
   function mediaUnderPointer(x, y) {
     for (const el of document.elementsFromPoint(x, y)) {
       if (el === host) continue;
@@ -435,7 +455,7 @@
   }
 
   // mouseover fires on every element boundary the pointer crosses, and each
-  // hit-test (elementsFromPoint) walks the stack at that spot - on a dense page
+  // hit-test (elementsFromPoint) walks the stack at that spot. On a dense page
   // that is a lot of work per pointer sweep. Coalesce to one hit-test per frame
   // against the latest position: the settling spot is always the one processed,
   // so the button is no less responsive.
@@ -470,6 +490,16 @@
     },
     { passive: true },
   );
+  // A link marked "download" saves a file the browser would otherwise open, a
+  // PDF for example. Response headers do not show that mark, so Firefox's
+  // download handler has to be told. Browsers ignore the mark on other sites.
+  document.addEventListener("click", (event) => {
+    const link = event.composedPath?.().find((node) => node?.tagName === "A");
+    if (!link?.hasAttribute("download") || !/^https?:/i.test(link.href)) return;
+    if (new URL(link.href).origin !== location.origin) return;
+    void globalThis.grablineSend({ cmd: "download-link", url: link.href });
+  }, { passive: true, capture: true });
+
   document.addEventListener("scroll", reposition, { passive: true, capture: true });
   window.addEventListener("resize", reposition, { passive: true });
   // Switching tab or window must not leave a stale button stuck on the page.
@@ -478,7 +508,7 @@
   });
   window.addEventListener("blur", hideButton);
   // A video going fullscreen reparents the page under this fixed button and
-  // strands it in the middle of the screen - hide it on any fullscreen change.
+  // strands it in the middle of the screen, so hide it on any fullscreen change.
   document.addEventListener("fullscreenchange", hideButton, true);
   document.addEventListener("webkitfullscreenchange", hideButton, true);
 
@@ -495,7 +525,7 @@
   });
 
   // No click stealing here on purpose. An earlier build intercepted clicks on
-  // "file-looking" links (.jpg, .pdf, .mp4, …) which broke ordinary browsing -
+  // "file-looking" links (.jpg, .pdf, .mp4 and so on), which broke ordinary browsing:
   // image galleries and inline PDF/video viewers stopped opening. Clicks now
   // always navigate normally; if the navigation turns out to be a download,
   // the background's webRequest / downloads.onCreated takeover picks it up.

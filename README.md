@@ -12,7 +12,7 @@ No ads, no account, no tracking and no trial period.
 [![CI][ci-badge]][ci]
 [![License: AGPL-3.0][license-badge]][license]
 
-**[Download][releases] · [Website][website] · [Android app][android] · [Documentation](docs/README.md) · [Ask a question][discussions]**
+**[Download][releases] · [Android app][android] · [Browser extension](#browser-extension) · [Website][website] · [Documentation](docs/README.md) · [Ask a question][discussions]**
 
 <img src="docs/media/demo.gif" width="100%" alt="GrabLine downloading seven files at once, then showing its live dashboard" />
 
@@ -26,7 +26,8 @@ No ads, no account, no tracking and no trial period.
   torrents, FTP, SFTP, WebDAV and S3 all go into the same list.
 - **Your phone and PC work together.** Scan a QR code once, then send a link from the phone to
   the PC and watch or pause it from either one. It stays on your own network.
-- **It fits your browser.** Download buttons on videos and files in Firefox, Chrome, Edge and Brave.
+- **It works from your browser.** A button on videos and audio, and one click for all the links or
+  images on a page, in Firefox, Chrome, Edge and Brave.
 - **It's yours.** Free and open source, with no ads, no account and no usage telemetry.
 
 ## Download
@@ -39,12 +40,33 @@ No ads, no account, no tracking and no trial period.
 | **Android** 8 or later | [GrabLine for Android][android] | universal APK |
 
 All files are on the **[latest release][releases]**, or let the **[website][website]** pick the
-right one. Then add the browser extension: [GrabLine Connect for Firefox][amo], or follow
-**Browser Setup** in the app for Chrome, Edge and Brave.
+right one. Then add the [browser extension](#browser-extension).
 
 > The desktop builds are not code signed yet, so Windows or macOS may warn you the first time
 > you open them. Every release has SHA-256 checksums; the [installation guide](docs/install.md)
 > shows how to check them.
+
+## Browser extension
+
+<table>
+  <tr>
+    <td width="60%" valign="top">
+      <p><b>GrabLine Connect</b> sends downloads from your browser to the app.</p>
+      <p><a href="https://addons.mozilla.org/en-US/firefox/addon/grabline-connect/"><img src="https://img.shields.io/amo/v/grabline-connect?label=Firefox%20Add-ons&amp;color=2563EB" alt="GrabLine Connect on Firefox Add-ons" /></a></p>
+      <ul>
+        <li>Click the button on a video or audio player.</li>
+        <li>Download a page, all its links or all its images.</li>
+        <li>Send files you click in the browser to GrabLine.</li>
+        <li>Follow your latest downloads without leaving the page.</li>
+        <li>Press Alt+Shift+G to download the page you are on.</li>
+      </ul>
+      <p><b>Firefox:</b> add it from <a href="https://addons.mozilla.org/en-US/firefox/addon/grabline-connect/">Firefox Add-ons</a>.<br />
+      <b>Chrome, Edge and Brave:</b> open GrabLine and follow <b>Browser Setup</b>.</p>
+      <p>It needs the GrabLine app and sends your downloads only to that app on your computer. <a href="extension/README.md">More about the extension</a></p>
+    </td>
+    <td width="40%" valign="top"><img src="docs/screenshots/extension-popup.png" width="100%" alt="GrabLine Connect popup with buttons to download the page, all its links or all its images, and the videos found on it" /></td>
+  </tr>
+</table>
 
 ## Features
 
@@ -71,7 +93,7 @@ FFmpeg and Deno are fetched the first time a video needs them. RAR and 7z extrac
   </tr>
   <tr>
     <td valign="top"><img src="docs/screenshots/queues.png" width="100%" alt="Queue manager with Movies, Games and Music queues" /><br /><sub>Queues with limits, night hours and order</sub></td>
-    <td valign="top"><img src="docs/screenshots/extension-popup.png" width="100%" alt="GrabLine Connect popup listing media found on a page" /><br /><sub>What the browser extension found on a page</sub></td>
+    <td valign="top"><img src="docs/screenshots/dashboard.png" width="100%" alt="Dashboard with speed, volume and live graphs" /><br /><sub>Speed and totals, live</sub></td>
   </tr>
 </table>
 
@@ -132,6 +154,7 @@ If GrabLine is useful to you, a star helps other people find it.
 | [Install and update](docs/install.md) | Packages, checksums, pairing, backups and uninstall |
 | [Using GrabLine](docs/usage.md) | Downloads, media, queues and every settings section |
 | [Phones and PCs](docs/devices.md) | Pairing a phone, linking PCs, sending links and fixing connections |
+| [Browser extension](extension/README.md) | Setup, what each part does and how to work on it |
 | [Troubleshooting](docs/troubleshooting.md) | Pairing, failed transfers, tools, logs and bug reports |
 | [Contributing](CONTRIBUTING.md) | Development setup, checks and pull requests |
 | [Windows development](docs/windows-development.md) | PowerShell setup and isolated Windows testing |
@@ -177,7 +200,6 @@ separately, not bundled in the installers.
 [website]: https://grabline.github.io/
 [android]: https://github.com/GrabLine/grabline-android
 [issues]: https://github.com/GrabLine/GrabLine/issues
-[amo]: https://addons.mozilla.org/en-US/firefox/addon/grabline-connect/
 [support]: https://ko-fi.com/zain021xd
 [license]: LICENSE
 [ci]: https://github.com/GrabLine/GrabLine/actions/workflows/ci.yml

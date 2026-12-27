@@ -1,4 +1,4 @@
-// GrabLine Connect - the one guarded path from a page or the popup to the
+// GrabLine Connect: the one guarded path from a page or the popup to the
 // background.
 //
 // api.runtime.sendMessage rejects with "Could not establish connection.
