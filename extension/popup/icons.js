@@ -1,4 +1,4 @@
-// GrabLine Connect - the apps' own outline icons (app/ui/icons.py: 16 grid,
+// GrabLine Connect: the apps' own outline icons (app/ui/icons.py: 16 grid,
 // 1.5 stroke, "|" between paths). Copy a changed path from there, never redraw.
 (() => {
   const PATHS = {

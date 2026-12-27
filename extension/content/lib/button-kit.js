@@ -1,10 +1,10 @@
-// GrabLine Connect - the shared hover-button chrome.
+// GrabLine Connect: the shared hover-button chrome.
 //
 // Both the generic overlay (content/overlay.js) and the site-module factory
 // (content/sites/button.js) draw the same floating download button: the
 // GrabLine logo in a rounded shadow-root button that swaps to a check/cross
-// after a grab. Those primitives - the icons, the logo, the accent/status
-// colours, the corner positioning, the click feedback - lived in both files and
+// after a grab. Those primitives (the icons, the logo, the accent/status
+// colours, the corner positioning, the click feedback) lived in both files and
 // had drifted (a 16 vs 17px icon, a 6 vs 8px inset). One definition here.
 //
 // Each caller keeps its own show/hide behaviour: the overlay follows the media
@@ -118,7 +118,7 @@
   }
 
   // Where the button sits for a media element's box, clamped to the viewport.
-  // Pure - unit-tested (test/button_geometry_test.js).
+  // Pure, with tests in test/button_geometry_test.js.
   function placeInCorner(rect, size, corner, viewport) {
     const left =
       corner.endsWith("left") ? rect.left + CORNER_INSET : rect.right - size - CORNER_INSET;

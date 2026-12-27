@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GrabLine Connect",
-  "version": "1.34.2",
+  "version": "1.34.3",
   "description": "Send videos, files and links from your browser to GrabLine, the free download manager for Windows, macOS and Linux.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtgFioXkw5jbChCgtX8mD0WJOFAyAnSnv4H77uqsLyV5ZR5d8fDTUQu6ppHXNggu/50Smx5RSVz4UzBrZPjm0krHwWnwzFAzSGs6IBHzM3uTTpb0aWYqReGftaqjDZTez3FhpNwP6r6UZtLKam1hdfcHwJA4F2nyd7g9EvTgdrCKRy6HzZW5Om5dUEQ0JJjwCZLrjAVmaBL8SsAPR87gyIi20CkAZ37QX5+jHwp6FvJqqEt8jtYsuj+7hOlrzED8YVDVZUE+L2Bj1SMqramz5YHefyfbozpIHKw4y9MbHld2GdkV3GabHZrLb8l1RCacldkMG32HblceGGZ28K7S6/wIDAQAB",
   "browser_specific_settings": {

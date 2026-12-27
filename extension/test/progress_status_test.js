@@ -12,6 +12,6 @@ Deno.test("paused page progress shows the paused state instead of an active perc
   )((v) => String(v));
   assertEquals(
     text({ name: "qa.bin", status: "paused", downloaded: 50, total: 100 }),
-    "Paused · qa.bin",
+    "Paused: qa.bin",
   );
 });

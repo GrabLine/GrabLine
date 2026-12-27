@@ -1,4 +1,4 @@
-// GrabLine Connect - toolbar popup, in three tabs like the phone app: what can
+// GrabLine Connect: toolbar popup, in three tabs like the phone app: what can
 // be downloaded from this page, the latest downloads, and the settings.
 
 const api = globalThis.browser ?? globalThis.chrome;
@@ -86,7 +86,7 @@ async function sendFrom(button, message) {
   const iconOnly = button.classList.contains("icon-button");
   const say = (text, name) => button.replaceChildren(...(iconOnly ? [icon(name)] : [text]));
   button.disabled = true;
-  if (!iconOnly) say("Sending…");
+  if (!iconOnly) say("Sending");
   showNotice("");
   const reply = await grablineSend(message);
   const sent = Boolean(reply) && reply.type !== "error";
@@ -123,7 +123,7 @@ async function renderQuickActions(tab) {
   byId("open-app").addEventListener("click", () => void openGrabLine());
   byId("open-settings").addEventListener("click", () => void openGrabLine("settings"));
   byId("pair-retry").addEventListener("click", async () => {
-    showStatus("Checking…", "");
+    showStatus("Checking", "");
     await renderStatus();
     startRecent();
   });

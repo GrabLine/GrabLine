@@ -1,9 +1,8 @@
 # GrabLine Connect
 
-GrabLine's browser companion detects media, provides hover/context-menu actions
-and hands URLs to the desktop app over Native Messaging. Media processing and
-managed downloads run in GrabLine. Start with the
-[installation guide](../docs/install.md#browser-extension) for normal use.
+The browser extension for GrabLine. It finds videos and files on a page and sends
+them to the GrabLine app, which downloads them. To use it, start with the
+[installation guide](../docs/install.md#browser-extension).
 
 <img src="../docs/screenshots/extension-popup.png" width="340" alt="The GrabLine Connect popup listing videos, audio and subtitles found on a page, with recent downloads" />
 
@@ -24,23 +23,23 @@ mode and load this repository's `extension/` folder. The source manifest contain
 a key for a stable unpacked identity. Store-targeted release ZIPs omit that key,
 so unpacking a store ZIP is not equivalent to loading this source folder.
 
-In the desktop app, use Settings → Browser Integration → **Pair browsers**.
-For intentional source pairing, from the environment containing this checkout:
+In the desktop app, open Settings, Browser Integration and click **Pair browsers**.
+To pair a source checkout, run this from its Python environment:
 
 ```sh
 python -m app.native_host.install
 ```
 
-Registration changes which local host this browser invokes. Pair the intended
-source/installed copy, keep its path stable and reload the extension after edits.
-The native host allow-list must include the extension's actual identity; do not
-relax it to accept arbitrary extensions.
+This changes which copy of GrabLine the browser talks to. Do not move that copy
+afterwards, and reload the extension after you edit it. The app only answers
+extensions on its allow-list. Never open that list to every extension.
 
-Open the popup to inspect status. **Connected** means the host sees the app;
-**App is closed** means the host answers but the GUI is closed; **Not connected**
-means native-host discovery/registration failed. Explicit download handoffs can
-queue for next launch, while takeover requires a running app. Open GrabLine/Open
-Settings focuses a running app; launch it first if it is closed.
+The popup shows the connection:
+
+- **Connected**: the app is open.
+- **App is closed**: paired, but the app is not running. Links you send wait until
+  you open it. Files you click are downloaded by the browser as usual.
+- **Not connected**: the browser cannot find GrabLine. Pair it again.
 
 ## Actions and preferences
 
@@ -52,9 +51,9 @@ Settings focuses a running app; launch it first if it is closed.
   four corner positions and progress display.
 - Context menu: send a link/image/media/page or selected URLs; collect images
   or links into the app's selection dialog before Download All. The toolbar icon
-  shows a tick when it worked and a red mark when it did not.
+  shows OK when it worked and a red ! when it did not.
 - Media discovery: list response-derived files and HLS/DASH streams for the tab.
-  Discovery is not a guarantee that a protected or expired stream will download.
+  A protected or expired stream may be listed and still fail to download.
 
 ## Download takeover
 
@@ -62,30 +61,24 @@ Takeover is on by default and can be disabled in the popup.
 
 | Browser | Behaviour |
 | --- | --- |
-| Chromium | Pauses an eligible browser download, hands it to the running app and retains a browser fallback while the desktop transfer runs. Recovery follows the implemented job/browser state. |
-| Firefox | Intercepts eligible attachment/binary responses before a browser download item is created; after acceptance, retries/failures remain in the desktop app. |
+| Chromium | Pauses the browser's download and hands it to the app. If the app fails, the browser carries on with it. |
+| Firefox | Hands the file to the app before the browser starts it. After that, retries happen in the app. |
 
-Browser-generated blobs, POST exports, assistant-generated files and supported
-browser-verification exclusions remain in the browser. If the app is unavailable
-or rejects an automatic handoff, the browser download remains responsible for
-the response. Test recovery in the actual browser; a simulated API success is
-not proof of a recovered file.
+These always stay in the browser: files a page makes itself (blobs), files sent
+after a form (POST), exports from AI assistants, and sites with a browser check
+such as Cloudflare. If the app is closed or refuses a file, the browser
+downloads it. Test this in a real browser, not only with a simulated API.
 
 ## How the bridge works
 
-```text
-page/popup/context menu
-  → background.js
-  → length-prefixed JSON over Native Messaging stdio
-  → local host validation
-  → SQLite handoffs
-  → desktop resolver, Download Info and queue
-```
+1. The page button, popup or right-click menu tells `background.js`.
+2. `background.js` sends JSON to the native host over Native Messaging (stdio).
+3. The native host checks it and adds it to the `handoffs` table in SQLite.
+4. The app picks it up, shows Download Info and adds it to the queue.
 
-There is no listening localhost server. The native host validates message size,
-schemes, fields and header contents. Progress/recent state is read from the
-app's database. While tracking a handoff, the background script keeps a native
-port and polls for status; this is distinct from pointer-driven hover handling.
+Nothing listens on a local port. The native host checks each message's size, link
+type, fields and headers. Progress and the latest downloads come from the app's
+database. While a download runs, the background script asks for its status.
 See [Privacy](../PRIVACY.md) for cookies and retained local request headers.
 
 ## Site modules
@@ -104,9 +97,8 @@ and canonical URL logic are in:
 | `dailymotion.js` | Video links and supported player frames |
 
 The generic overlay handles HTML5 media, permitted frames and open Shadow DOM.
-Browser-restricted pages cannot run normal content scripts. Site DOM changes,
-accounts and region/bot checks remain external dependencies; controlled selector
-fixtures do not certify live-site downloads.
+Browsers block extensions on some of their own pages. A site can also change its
+pages, ask for an account or block a region, so test on the live site too.
 
 ## Verify a change
 
@@ -132,10 +124,8 @@ The [testing guide](../docs/testing.md) records release evidence and limits.
 python scripts/package_extension.py --out dist
 ```
 
-The script creates Chrome and Firefox ZIPs with target-specific manifests,
-removing the source identity key and unsupported browser-specific fields or
-permissions. AMO signing/store submission is a separate operation; the Firefox
-ZIP is not itself a permanently signed add-on. Before publishing, verify the
-actual assigned extension ID against the desktop allow-list and test pairing.
+The script makes a ZIP for Chrome and one for Firefox, each with its own manifest.
+The Firefox ZIP is not signed until Mozilla accepts it. Before publishing, check
+that the extension's ID is on the app's allow-list and test pairing.
 See the [store listing kit](../docs/store-listing.md) and
 [release process](../RELEASING.md).

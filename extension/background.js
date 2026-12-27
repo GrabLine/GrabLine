@@ -1,4 +1,4 @@
-// GrabLine Connect - background (MV3 service worker / Firefox event page).
+// GrabLine Connect: background (MV3 service worker / Firefox event page).
 //
 // Detect, decorate, and deliver URLs over Native Messaging.
 // Firefox hands off download responses before a browser download is created.
@@ -90,7 +90,7 @@ function needsMediaCookies(url) {
 // The downloads.onCreated path can fire dozens of
 // times for one user gesture when a page retries a cancelled response. A long
 // cooldown collapses that storm into one GrabLine job. Manual grabs
-// (right-click, hover button, popup) skip this on purpose - those are deliberate.
+// (right-click, hover button, popup) skip this on purpose.
 const HANDOFF_COOLDOWN_MS = 60_000;
 const recentHandoffs = new Map(); // url -> timestamp
 const automaticHandoffs = new Map(); // url -> pending native reply
@@ -144,7 +144,7 @@ async function sendToGrabLine(
     return reply?.type === "queued" && reply.appRunning ? { ...reply, deduped: true } : reply;
   }
   if (onlyIfRunning && takeoverAlreadyQueued(url)) {
-    // Same URL was handed off moments ago - tell the caller it already landed
+    // Same URL was handed off moments ago: tell the caller it already landed
     // so they still cancel the browser's duplicate attempt, without queuing
     // another job.
     return { type: "queued", appRunning: lastAppRunning, deduped: true };
@@ -330,14 +330,14 @@ function registerMenus() {
     // media inside the selection goes to the app's checkable picker.
     api.contextMenus.create({
       id: SELECTION_MENU_ID,
-      title: "Download selected links & media with GrabLine",
+      title: "Download selected links and media with GrabLine",
       contexts: ["selection"],
     });
   });
 }
 
 // MV3 backgrounds restart often, and Firefox event pages drop menus with
-// them - registering only on onInstalled made "Download with GrabLine"
+// them. Registering only on onInstalled made "Download with GrabLine"
 // vanish until a reinstall. Register on install, on browser startup, AND on
 // every background evaluation.
 api.runtime.onInstalled.addListener(registerMenus);
@@ -388,7 +388,7 @@ async function flashResult(tabId, reply) {
   const failed = !reply || reply.type === "error";
   try {
     await api.action.setBadgeBackgroundColor({ tabId, color: failed ? "#cf222e" : "#17783f" });
-    await api.action.setBadgeText({ tabId, text: failed ? "!" : "\u2713" });
+    await api.action.setBadgeText({ tabId, text: failed ? "!" : "OK" });
     await new Promise((resolve) => setTimeout(resolve, BADGE_FLASH_MS));
     const key = `tab:${tabId}`;
     const stored = await api.storage.session.get(key);
@@ -516,7 +516,7 @@ async function recordMedia(tabId, item) {
 }
 
 async function storeMedia(tabId, item) {
-  // Name the media by what the tab is showing right now - the URL leaf of a
+  // Name the media by what the tab is showing right now. The URL leaf of a
   // stream is usually a meaningless hash, but the tab title is the video.
   try {
     const tab = await api.tabs.get(tabId);
@@ -529,7 +529,7 @@ async function storeMedia(tabId, item) {
   // Dedupe by URL but move it back to the top with a fresh timestamp: media
   // that's still being fetched (the reel you're watching, the stream that's
   // playing) stays current, while things you scrolled past sink and fall off
-  // the small cap - so the list reflects what's playing now, not a history.
+  // the small cap, so the list reflects what's playing now, not a history.
   const known = (stored[key] ?? []).find((existing) => existing.url === item.url);
   item.size ??= known?.size ?? null;
   const items = (stored[key] ?? []).filter((existing) => existing !== known);
@@ -597,7 +597,7 @@ api.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 function shouldIntercept(item) {
   // Take over every real download regardless of type (exe, torrent, image,
-  // video, any extension) - true IDM behavior. The only ones we must leave
+  // video, any extension). The only ones we must leave
   // alone are URLs the app can't re-fetch: blob:/data:/filesystem: downloads
   // are generated in the page and exist only inside the browser.
   // The original URL is authoritative for browser-generated blob/data files;
@@ -617,7 +617,7 @@ function shouldIntercept(item) {
 // the intercepted download doesn't flash in the browser UI before GrabLine
 // picks it up. Feature-detected: needs the downloads.ui/downloads.shelf
 // permissions (present in the Chrome store build; a no-op on Firefox, which
-// has neither API - a momentary flash there is unavoidable with the
+// has neither API, so a momentary flash there is unavoidable with the
 // downloads-API takeover). Re-shown whenever interception is off or the app
 // isn't running, so native browser downloads stay visible.
 let lastAppRunning = false;
@@ -674,7 +674,7 @@ function updateDownloadUi() {
       if (api.downloads.setUiOptions) await api.downloads.setUiOptions({ enabled: visible });
       else if (api.downloads.setShelfEnabled) api.downloads.setShelfEnabled(visible);
     } catch {
-      /* permission not granted in this build - keep the browser UI as is */
+      /* permission not granted in this build: keep the browser UI as is */
     }
   });
   return downloadUiUpdate;
@@ -689,7 +689,7 @@ function noteAppRunning(running) {
 
 // Keep lastAppRunning fresh so the browser's download shelf is already hidden
 // (or shown) by the time a download starts, rather than flashing first. The
-// takeover decision itself no longer reads it - it waits for a real answer.
+// takeover decision itself no longer reads it. It waits for a real answer.
 function warmAppStatus() {
   void pingGrabLine();
 }
@@ -706,7 +706,7 @@ if (api.alarms) {
       }
     });
   } catch {
-    /* alarms permission optional - cold starts still ping above */
+    /* alarms permission is optional: cold starts still ping above */
   }
 }
 
@@ -845,7 +845,7 @@ api.downloads.onCreated.addListener((item) => {
   // file: awaiting storage/a ping before cancelling let small downloads finish
   // in the browser, and cancelling before confirming the handoff meant a
   // closed app made the download vanish from both places. Pausing first can do
-  // neither - a pause that lost the race throws, and anything short of the app
+  // neither: a pause that lost the race throws, and anything short of the app
   // accepting the URL resumes the browser's own download.
   if (interceptEnabled === false) {
     void showBrowserDownload(item.id);
@@ -880,7 +880,7 @@ api.downloads.onCreated.addListener((item) => {
         await showBrowserDownload(item.id);
         await api.downloads.resume(item.id);
       } catch {
-        /* the browser may have finished it during the pause - fine */
+        /* the browser may have finished it during the pause, which is fine */
       }
       return;
     }
@@ -989,7 +989,7 @@ async function tabForMessage(sender, message) {
   }
 }
 
-// The streams/media the sniffer saw in a tab, best candidates first -
+// The streams/media the sniffer saw in a tab, best candidates first,
 // attached as fallbacks when a blob-backed player forced a page-URL grab.
 async function sniffedUrlsFor(tabId) {
   if (tabId == null) return [];

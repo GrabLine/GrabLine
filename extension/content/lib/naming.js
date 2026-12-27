@@ -1,4 +1,4 @@
-// GrabLine Connect - naming a sniffed stream for the popup's media list.
+// GrabLine Connect: naming a sniffed stream for the popup's media list.
 //
 // The desktop app does the authoritative naming when a download is saved
 // (app/core/naming.py). This is the display-side mirror: a stream's URL leaf is
@@ -6,7 +6,7 @@
 // back to the page title with the site-name boilerplate stripped, matching
 // naming.clean_page_title. Keep the two in step when either changes.
 (() => {
-  // Generic stream/segment leaf names that carry no meaning - fall back to the
+  // Generic stream/segment leaf names that carry no meaning: fall back to the
   // page title for these (master.m3u8, videoplayback, a hex hash, ...).
   const UGLY_LEAF =
     /^(master|index|playlist|manifest|chunklist|videoplayback|video|audio|media|stream|init|segment|seg|frag|output|dash|hls|prog)\b/i;
@@ -30,7 +30,7 @@
         leaf && base.length >= 3 && !UGLY_LEAF.test(base) && !/^[0-9a-f]{12,}$/i.test(base);
       if (named) return leaf;
     } catch {
-      // Unparsable URL - fall through to the title.
+      // Unparsable URL: fall through to the title.
     }
     return cleanTitle(item.title) || cleanTitle(tab?.title) || item.kind || "media";
   }

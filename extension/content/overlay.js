@@ -1,4 +1,4 @@
-// GrabLine Connect - element sniffer + hover button (F1.2).
+// GrabLine Connect: element sniffer + hover button (F1.2).
 //
 // One floating button, hosted in a closed shadow root so page CSS can't touch
 // it. Shown when the pointer rests on a <video>, <audio>, or big-enough
@@ -10,8 +10,8 @@
   const MIN_IMAGE_SIZE = 200;
   const HIDE_DELAY_MS = 350;
 
-  // The hover button's chrome - icons, logo, colours, positioning, feedback -
-  // is shared with the site-module button in content/lib/button-kit.js so the
+  // The hover button's icons, logo, colours, positioning and feedback
+  // are shared with the site-module button in content/lib/button-kit.js so the
   // two can't drift. This file owns only when the generic button appears and
   // how it follows the media.
   const kit = globalThis.grablineButtonKit;
@@ -61,7 +61,7 @@
 
   // Which corner of the hovered element the button sits in (popup setting).
   let corner = "top-right";
-  // The on-page progress pill is off by default - the app window and tray
+  // The on-page progress pill is off by default: the app window and tray
   // already show progress. Opt in from the popup.
   let pagePillEnabled = false;
 
@@ -114,7 +114,7 @@
   function attachHost() {
     // Attach to <html>, not <body>. A `position: fixed` element is positioned
     // relative to the nearest ancestor with a transform/filter/perspective, not
-    // the viewport - and many sites transform <body> (page transitions, zoom,
+    // the viewport, and many sites transform <body> (page transitions, zoom,
     // reels feeds), which threw the button to wrong, "weird angle" positions.
     // <html> is far less likely to be transformed, so fixed means fixed.
     const root = document.documentElement;
@@ -130,7 +130,7 @@
     }
     // blob:/data: sources can't be fetched outside the page. Send the page
     // URL (the Smart Engine may know the site) and flag it so the background
-    // attaches the streams the sniffer saw in this tab as fallbacks - on
+    // attaches the streams the sniffer saw in this tab as fallbacks. On
     // no-name streaming sites the sniffed .m3u8 IS the movie.
     if (!src || !/^https?:/.test(src)) return { url: location.href, fromPage: true };
     return { url: src, fromPage: false };
@@ -140,7 +140,7 @@
     const rule = siteRule();
     if (element instanceof HTMLMediaElement) {
       // A video with no source at all and no buffered data is a placeholder or
-      // an ad slot that isn't playing anything grabbable - showing the button
+      // an ad slot that isn't playing anything grabbable. Showing the button
       // there is the "appears on media but says not downloadable" complaint.
       // A real player (including blob/MSE streaming) has a currentSrc or has
       // loaded data (readyState >= HAVE_CURRENT_DATA), so this keeps those.
@@ -191,7 +191,7 @@
   }
 
   // Keep the button glued to its media while shown. Native scrolling fires
-  // "scroll", but reels/shorts feeds move with CSS transforms that don't - so
+  // "scroll", but reels/shorts feeds move with CSS transforms that don't, so
   // we re-read the target's box every frame. The loop stops the instant the
   // button hides, so it only runs during an actual hover.
   let followId = 0;
@@ -248,7 +248,7 @@
           const full = new URL(href, location.href).toString();
           if (IMAGE_HREF.test(full)) url = full;
         } catch {
-          /* unparsable href - keep the img src */
+          /* unparsable href: keep the img src */
         }
       }
       if (seen.has(url)) continue;
@@ -326,14 +326,14 @@
 
   function pillText(job) {
     const name = job.name ?? "download";
-    if (job.status === "completed") return `Completed · ${name}`;
-    if (job.status === "failed") return `Failed · ${name}`;
-    if (job.status === "paused") return `Paused · ${name}`;
+    if (job.status === "completed") return `Completed: ${name}`;
+    if (job.status === "failed") return `Failed: ${name}`;
+    if (job.status === "paused") return `Paused: ${name}`;
     if (job.total && job.downloaded != null) {
-      return `${Math.min(100, Math.round((job.downloaded / job.total) * 100))}% · ${name}`;
+      return `${Math.min(100, Math.round((job.downloaded / job.total) * 100))}% ${name}`;
     }
-    if (job.downloaded) return `${humanBytes(job.downloaded)} · ${name}`;
-    return `Starting · ${name}`;
+    if (job.downloaded) return `${humanBytes(job.downloaded)} ${name}`;
+    return `Starting: ${name}`;
   }
 
   const PILL_COLORS = { completed: "#3fb950", failed: "#ff6a61", paused: "#8b95a7" };
@@ -441,7 +441,7 @@
   //
   // Also walk open Shadow DOM: Reddit's shreddit-player (and similar hosts)
   // keep the real <video> inside a shadow root, and elementsFromPoint only
-  // returns the host - without this the hover button never appears there.
+  // returns the host. Without this the hover button never appears there.
   function mediaUnderPointer(x, y) {
     for (const el of document.elementsFromPoint(x, y)) {
       if (el === host) continue;
@@ -455,7 +455,7 @@
   }
 
   // mouseover fires on every element boundary the pointer crosses, and each
-  // hit-test (elementsFromPoint) walks the stack at that spot - on a dense page
+  // hit-test (elementsFromPoint) walks the stack at that spot. On a dense page
   // that is a lot of work per pointer sweep. Coalesce to one hit-test per frame
   // against the latest position: the settling spot is always the one processed,
   // so the button is no less responsive.
@@ -508,7 +508,7 @@
   });
   window.addEventListener("blur", hideButton);
   // A video going fullscreen reparents the page under this fixed button and
-  // strands it in the middle of the screen - hide it on any fullscreen change.
+  // strands it in the middle of the screen, so hide it on any fullscreen change.
   document.addEventListener("fullscreenchange", hideButton, true);
   document.addEventListener("webkitfullscreenchange", hideButton, true);
 
@@ -525,7 +525,7 @@
   });
 
   // No click stealing here on purpose. An earlier build intercepted clicks on
-  // "file-looking" links (.jpg, .pdf, .mp4, …) which broke ordinary browsing -
+  // "file-looking" links (.jpg, .pdf, .mp4 and so on), which broke ordinary browsing:
   // image galleries and inline PDF/video viewers stopped opening. Clicks now
   // always navigate normally; if the navigation turns out to be a download,
   // the background's webRequest / downloads.onCreated takeover picks it up.

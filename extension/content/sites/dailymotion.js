@@ -1,4 +1,4 @@
-// GrabLine Connect - Dailymotion site module.
+// GrabLine Connect: Dailymotion site module.
 //
 // The watch page hosts the real player in a cross-origin iframe
 // (geo.dailymotion.com), so a top-frame-only overlay never sees pointer
@@ -64,7 +64,7 @@
       const id = videoIdFromLocation();
       if (!id) return null;
 
-      // geo player iframe: the whole frame is the player - any hover counts.
+      // geo player iframe: the whole frame is the player, so any hover counts.
       if (ON_GEO) {
         const media = closestDeep(target, "video") || document.querySelector("video") || target;
         return {
