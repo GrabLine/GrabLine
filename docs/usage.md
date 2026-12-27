@@ -34,9 +34,11 @@ The app may use a local browser session for applicable downloads; see
 
 ## Browser actions
 
-The popup shows connection status, detected media and recent downloads. Use its
-quick actions to send a URL or current tab. Hover buttons send the intended media
-or canonical page URL to the app; image hover is opt-in. Right-click actions can
+The popup has three tabs. **This page** downloads the page, all its links or images,
+a link you paste, or the video and audio files it found. **Downloads** shows your
+latest downloads with live progress. **Settings** has the button and takeover
+switches. The button on videos and audio sends that item to the app; you can turn it
+on for large images too. Right-click actions can
 send a link, image, media element, selected URLs or a page collection.
 
 For a collection, review selection in the app before Download All. Cancel leaves
