@@ -1090,5 +1090,6 @@
   "No queues yet": "Henüz kuyruk yok",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Kuyruk, kendi sınırı, sırası ve saatleri olan bir indirme grubudur. Geceyi beklemesi gereken büyük dosyalar veya tek tek indirilmesi gereken videolar için bir tane oluşturun.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Bir indirmeyi buraya taşımak için İndirilenler listesinde ona sağ tıklayın, Kuyruk menüsünü açın ve birini seçin.",
-  "This is the limit for the whole app, all queues together.": "Bu, tüm kuyruklar birlikte, uygulamanın tamamı için sınırdır."
+  "This is the limit for the whole app, all queues together.": "Bu, tüm kuyruklar birlikte, uygulamanın tamamı için sınırdır.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Bu site yalnızca tarayıcıda oynatıyor. Sayfayı tarayıcında aç, oynat'a bas, sonra orada GrabLine düğmesine tıkla."
 }

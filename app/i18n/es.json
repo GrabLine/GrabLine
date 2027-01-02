@@ -1090,5 +1090,6 @@
   "No queues yet": "Aún no hay colas",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Una cola es un grupo de descargas con su propio límite, orden y horario. Crea una para archivos grandes que deban esperar a la noche, o para vídeos que deban descargarse de uno en uno.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Para mover una descarga aquí, haz clic derecho en ella en la lista Descargas, abre Cola y elige una.",
-  "This is the limit for the whole app, all queues together.": "Este es el límite de toda la aplicación, con todas las colas juntas."
+  "This is the limit for the whole app, all queues together.": "Este es el límite de toda la aplicación, con todas las colas juntas.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Este sitio solo se reproduce en un navegador. Abre la página en tu navegador, pulsa reproducir y haz clic allí en el botón de GrabLine."
 }

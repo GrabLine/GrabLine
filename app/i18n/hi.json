@@ -1090,5 +1090,6 @@
   "No queues yet": "अभी कोई कतार नहीं है",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "कतार डाउनलोड का एक समूह है जिसकी अपनी सीमा, क्रम और समय होता है। उन बड़ी फ़ाइलों के लिए एक बनाएँ जिन्हें रात तक रुकना है, या उन वीडियो के लिए जिन्हें एक-एक करके डाउनलोड होना है।",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "किसी डाउनलोड को यहाँ लाने के लिए, डाउनलोड सूची में उस पर राइट-क्लिक करें, कतार खोलें और एक चुनें।",
-  "This is the limit for the whole app, all queues together.": "यह पूरे ऐप की सीमा है, सभी कतारें मिलाकर।"
+  "This is the limit for the whole app, all queues together.": "यह पूरे ऐप की सीमा है, सभी कतारें मिलाकर।",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "यह साइट केवल ब्राउज़र में चलती है। पेज को अपने ब्राउज़र में खोलें, वीडियो चलाएँ, फिर वहाँ GrabLine बटन पर क्लिक करें।"
 }
