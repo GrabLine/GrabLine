@@ -1090,5 +1090,6 @@
   "No queues yet": "아직 대기열이 없습니다",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "대기열은 자체 제한, 순서, 시간대를 가진 다운로드 묶음입니다. 밤까지 기다려야 하는 큰 파일이나 하나씩 받아야 하는 동영상을 위해 만들어 보세요.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "다운로드를 여기로 옮기려면 다운로드 목록에서 마우스 오른쪽 버튼으로 클릭하고 대기열을 열어 하나를 고르세요.",
-  "This is the limit for the whole app, all queues together.": "모든 대기열을 합친 앱 전체의 제한입니다."
+  "This is the limit for the whole app, all queues together.": "모든 대기열을 합친 앱 전체의 제한입니다.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "이 사이트는 브라우저에서만 재생됩니다. 브라우저에서 페이지를 열고 재생한 다음 거기서 GrabLine 버튼을 클릭하세요."
 }

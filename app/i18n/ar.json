@@ -1090,5 +1090,6 @@
   "No queues yet": "لا توجد قوائم انتظار بعد",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "قائمة الانتظار هي مجموعة تنزيلات لها حدّها وترتيبها وساعاتها الخاصة. أنشئ واحدة للملفات الكبيرة التي يجب أن تنتظر الليل، أو لمقاطع الفيديو التي يجب تنزيلها واحدًا تلو الآخر.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "لنقل تنزيل إلى هنا، انقر عليه بزر الفأرة الأيمن في قائمة التنزيلات، وافتح قائمة الانتظار واختر واحدة.",
-  "This is the limit for the whole app, all queues together.": "هذا هو الحد للتطبيق كله، لجميع قوائم الانتظار معًا."
+  "This is the limit for the whole app, all queues together.": "هذا هو الحد للتطبيق كله، لجميع قوائم الانتظار معًا.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "هذا الموقع يعمل في المتصفح فقط. افتح الصفحة في متصفحك، وشغّل المقطع، ثم انقر زر GrabLine هناك."
 }

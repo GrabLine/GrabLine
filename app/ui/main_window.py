@@ -103,6 +103,7 @@ from app.engines.smart import (
     cancel_download_prefetch,
     generic_quality_options,
     option_for_label,
+    plays_only_in_browser,
     prefetch_download_ready,
     provisional_media,
 )
@@ -2242,7 +2243,12 @@ class MainWindow(QMainWindow):
                 )
             )
             return
-        if quality and not shared_file and self.resolver.smart.matches(url):
+        if (
+            quality
+            and not shared_file
+            and not (fallbacks and plays_only_in_browser(url))
+            and self.resolver.smart.matches(url)
+        ):
             option = option_for_label(quality)
             if option is not None:
                 # The page title is often just the site name ("YouTube") -
@@ -2510,7 +2516,13 @@ class MainWindow(QMainWindow):
                     insecure=insecure,
                 )
                 return
-            QMessageBox.information(self, "GrabLine", resolution.message or t("No media found."))
+            message = resolution.message or t("No media found.")
+            if plays_only_in_browser(resolution.url):
+                message = t(
+                    "This site only plays in a browser. Open the page in your browser, "
+                    "press play, then click the GrabLine button there."
+                )
+            QMessageBox.information(self, "GrabLine", message)
             return
         if resolution.kind is JobKind.TORRENT:
             self.add_torrent_source(resolution.url, queue_id=queue_id)

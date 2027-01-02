@@ -1,7 +1,7 @@
 # Using GrabLine
 
 For installation and pairing, start with the [install guide](install.md).
-This guide describes the 1.35.0 interface; translated labels may differ.
+This guide describes the 1.35.1 interface; translated labels may differ.
 
 ## Add and manage downloads
 

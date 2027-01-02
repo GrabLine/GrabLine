@@ -1090,5 +1090,6 @@
   "No queues yet": "キューはまだありません",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "キューは、独自の上限、順序、時間帯を持つダウンロードのグループです。夜まで待たせたい大きなファイルや、1つずつダウンロードしたい動画のために作成できます。",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "ダウンロードをここに移すには、「ダウンロード」の一覧で右クリックし、「キュー」を開いて選びます。",
-  "This is the limit for the whole app, all queues together.": "これはアプリ全体の上限で、すべてのキューの合計です。"
+  "This is the limit for the whole app, all queues together.": "これはアプリ全体の上限で、すべてのキューの合計です。",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "このサイトはブラウザーでのみ再生できます。ブラウザーでページを開いて再生し、そこで GrabLine ボタンをクリックしてください。"
 }
