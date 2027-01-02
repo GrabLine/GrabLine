@@ -1090,5 +1090,6 @@
   "No queues yet": "Noch keine Warteschlangen",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Eine Warteschlange ist eine Gruppe von Downloads mit eigenem Limit, eigener Reihenfolge und eigenen Zeiten. Legen Sie eine für große Dateien an, die bis zur Nacht warten sollen, oder für Videos, die einzeln nacheinander laden sollen.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Um einen Download hierher zu verschieben, klicken Sie ihn in der Liste Downloads mit der rechten Maustaste an, öffnen Sie Warteschlange und wählen Sie eine aus.",
-  "This is the limit for the whole app, all queues together.": "Das ist das Limit für die ganze App, alle Warteschlangen zusammen."
+  "This is the limit for the whole app, all queues together.": "Das ist das Limit für die ganze App, alle Warteschlangen zusammen.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Diese Seite spielt nur im Browser ab. Öffne sie in deinem Browser, starte die Wiedergabe und klicke dort auf die GrabLine-Schaltfläche."
 }

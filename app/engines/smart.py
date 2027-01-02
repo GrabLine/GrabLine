@@ -301,6 +301,71 @@ def _apply_network_guards(
         opts["nocheckcertificate"] = True
 
 
+#: A public Vimeo video's page or player: its number, and the key of an unlisted one.
+_VIMEO_PAGE = re.compile(
+    r"https?://(?:www\.)?vimeo\.com/"
+    r"(?:video/|channels/[^/?#]+/|groups/[^/?#]+/videos/|(?:showcase|album)/\d+/video/)?"
+    r"(?P<id>\d+)(?:/(?P<key>[0-9a-f]{8,}))?/?(?:[?#].*)?",
+    re.IGNORECASE,
+)
+_VIMEO_PLAYER = re.compile(
+    r"https?://player\.vimeo\.com/video/(?P<id>\d+)/?"
+    r"(?:\?(?:[^#]*&)?h=(?P<key>[0-9a-f]{8,})(?:[&#].*)?|[?#].*)?",
+    re.IGNORECASE,
+)
+
+
+#: Sites that refuse yt-dlp (Rumble) or that it no longer understands (Audiomack),
+#: while their pages play a plain file the browser extension sees.
+_PLAYS_ONLY_IN_BROWSER = ("rumble.com", "audiomack.com")
+
+
+def plays_only_in_browser(url: str) -> bool:
+    """Is what the page played a better bet than asking the site again?"""
+    host = (urlsplit(url).hostname or "").lower()
+    return any(host == site or host.endswith("." + site) for site in _PLAYS_ONLY_IN_BROWSER)
+
+
+def vimeo_player(url: str) -> tuple[str, str] | None:
+    """The player of the Vimeo video at ``url`` and the page that shows it."""
+    url = url.strip()
+    match = _VIMEO_PAGE.fullmatch(url) or _VIMEO_PLAYER.fullmatch(url)
+    if match is None:
+        return None
+    number, key = match["id"], match["key"]
+    return (
+        f"https://player.vimeo.com/video/{number}" + (f"?h={key}" if key else ""),
+        f"https://vimeo.com/{number}" + (f"/{key}" if key else ""),
+    )
+
+
+def _ask_site(ydl: Any, url: str, *, download: bool, signed_in: bool) -> Any:
+    """``extract_info``, asking Vimeo's player first for a video on its site.
+
+    yt-dlp reads vimeo.com itself only with a login, while the player on the
+    same page shows a public video to anyone. When the player refuses, the
+    address is asked as before, so a login can still help. A protected video
+    stays protected either way, so that answer stands.
+    """
+    import yt_dlp
+    from yt_dlp.utils import smuggle_url
+
+    found = None if signed_in else vimeo_player(url)
+    if found is not None and _VIMEO_PLAYER.fullmatch(url.strip()):
+        handed = ydl.params.get("http_headers") or {}
+        if any(str(name).lower() == "referer" for name in handed):
+            found = None  # a player on another site's page: that page is already named
+    if found is not None:
+        player, page = found
+        try:
+            return ydl.extract_info(smuggle_url(player, {"referer": page}), download=download)
+        except yt_dlp.utils.DownloadError as exc:
+            if "drm" in str(exc).lower():
+                raise
+            log.info("Vimeo's player refused %s (%s); asking its page", url, exc)
+    return ydl.extract_info(url, download=download)
+
+
 def _handoff_headers(raw: Any) -> dict[str, str]:
     """The browser handoff's identifying headers to hand yt-dlp, or ``{}``
     when there are none. Many gated CDNs refuse a stream (or serve an HTML error
@@ -1438,7 +1503,7 @@ class SmartEngine:
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 _seed_handoff_cookies(ydl, headers, url, has_cookie_source=use_session)
-                info = ydl.extract_info(url, download=False)
+                info = _ask_site(ydl, url, download=False, signed_in=use_session)
         except yt_dlp.utils.DownloadError as exc:
             if opts["socket_timeout"] == _QUICK_TIMEOUT and _timed_out(str(exc)):
                 # Not a frozen connection but a slow one: give it the usual time.
@@ -2103,7 +2168,12 @@ class SmartDownload:
                 self.job.url,
                 has_cookie_source="cookiefile" in opts or "cookiesfrombrowser" in opts,
             )
-            info = ydl.extract_info(self.job.url, download=True)
+            info = _ask_site(
+                ydl,
+                self.job.url,
+                download=True,
+                signed_in="cookiefile" in opts or "cookiesfrombrowser" in opts,
+            )
         if not isinstance(info, dict):
             raise DownloadError("No downloadable media was found at this address.")
         return info

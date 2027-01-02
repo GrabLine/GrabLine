@@ -19,7 +19,7 @@ from app.core.models import JobKind, JobStatus
 from app.core.probe import _filename_from_disposition, probe
 from app.core.resolver import Resolution, Resolver, _why_not
 from app.db.database import Database
-from app.engines import cloud
+from app.engines import cloud, smart
 from app.engines.smart import _looks_like_auth_wall, curate_formats, friendly_error
 from app.tests.media_server import payload
 from app.ui.batch_dialog import BatchImportThread
@@ -379,3 +379,86 @@ def test_an_imported_list_uses_the_address_of_the_file(insecure: bool) -> None:
         assert thread._queue_one(resolver, page) is None
     file = page if insecure else "https://files.example/a.zip"
     assert added == [file, "magnet:?xt=urn:btih:abc"]
+
+
+# ---------------------------------------------------------------------- Vimeo
+
+
+@pytest.mark.parametrize(
+    ("address", "player", "page"),
+    [
+        ("vimeo.com/1084537", "video/1084537", "1084537"),
+        ("vimeo.com/1084537?share=copy", "video/1084537", "1084537"),
+        ("vimeo.com/channels/staffpicks/22439234", "video/22439234", "22439234"),
+        ("vimeo.com/76979871/8272103f6e", "video/76979871?h=8272103f6e", "76979871/8272103f6e"),
+        ("player.vimeo.com/video/1084537", "video/1084537", "1084537"),
+        (
+            "player.vimeo.com/video/76979871?a=1&h=8272103f6e&b=2",
+            "video/76979871?h=8272103f6e",
+            "76979871/8272103f6e",
+        ),
+    ],
+)
+def test_vimeo_page_leads_to_its_player(address: str, player: str, page: str) -> None:
+    assert smart.vimeo_player(f"https://{address}") == (
+        f"https://player.vimeo.com/{player}",
+        f"https://vimeo.com/{page}",
+    )
+
+
+@pytest.mark.parametrize(
+    "address", ["vimeo.com/ondemand/film/76979871", "vimeo.com/staffpicks", "notvimeo.com/1084537"]
+)
+def test_other_addresses_have_no_vimeo_player(address: str) -> None:
+    assert smart.vimeo_player(f"https://{address}") is None
+
+
+class _FakeYdl:
+    def __init__(self, refusal: str = "", referer: str = "") -> None:
+        self.refusal = refusal
+        self.params = {"http_headers": {"Referer": referer}} if referer else {}
+        self.asked: list[str] = []
+        self.smuggled: list[str] = []
+
+    def extract_info(self, url: str, download: bool) -> dict[str, str]:
+        import yt_dlp
+
+        self.asked.append(url.split("#", 1)[0])
+        if "#" in url:
+            self.smuggled.append(url)
+        if self.refusal and "player." in url:
+            raise yt_dlp.utils.DownloadError(self.refusal)
+        return {"id": "1"}
+
+
+_PAGE, _PLAYER = "https://vimeo.com/1", "https://player.vimeo.com/video/1"
+
+
+@pytest.mark.parametrize(
+    ("ydl", "signed_in", "asked"),
+    [
+        (_FakeYdl(), False, [_PLAYER]),
+        (_FakeYdl("HTTP Error 403: Forbidden"), False, [_PLAYER, _PAGE]),
+        (_FakeYdl(), True, [_PAGE]),
+    ],
+)
+def test_vimeo_asks_the_page_when_the_player_refuses(
+    ydl: _FakeYdl, signed_in: bool, asked: list[str]
+) -> None:
+    smart._ask_site(ydl, _PAGE, download=False, signed_in=signed_in)
+    assert ydl.asked == asked
+
+
+def test_a_protected_vimeo_video_is_not_asked_for_again() -> None:
+    import yt_dlp
+
+    ydl = _FakeYdl("This format is DRM protected")
+    with pytest.raises(yt_dlp.utils.DownloadError, match="DRM"):
+        smart._ask_site(ydl, _PAGE, download=True, signed_in=False)
+    assert ydl.asked == [_PLAYER]
+
+
+def test_a_vimeo_player_on_another_site_keeps_that_page() -> None:
+    ydl = _FakeYdl(referer="https://site.example/film")
+    smart._ask_site(ydl, _PLAYER, download=False, signed_in=False)
+    assert ydl.smuggled == []

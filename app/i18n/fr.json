@@ -1090,5 +1090,6 @@
   "No queues yet": "Aucune file pour l’instant",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Une file est un groupe de téléchargements avec sa propre limite, son ordre et ses horaires. Créez-en une pour les gros fichiers qui doivent attendre la nuit, ou pour les vidéos à télécharger une par une.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Pour déplacer un téléchargement ici, faites un clic droit dessus dans la liste Téléchargements, ouvrez File et choisissez-en une.",
-  "This is the limit for the whole app, all queues together.": "C’est la limite pour toute l’application, toutes files confondues."
+  "This is the limit for the whole app, all queues together.": "C’est la limite pour toute l’application, toutes files confondues.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Ce site ne se lit que dans un navigateur. Ouvrez la page dans votre navigateur, lancez la lecture, puis cliquez-y sur le bouton GrabLine."
 }

@@ -1090,5 +1090,6 @@
   "No queues yet": "Очередей пока нет",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Очередь — это группа загрузок со своим лимитом, порядком и часами работы. Создайте её для больших файлов, которые должны подождать до ночи, или для видео, которые нужно загружать по одному.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Чтобы переместить загрузку сюда, щёлкните её правой кнопкой в списке «Загрузки», откройте «Очередь» и выберите нужную.",
-  "This is the limit for the whole app, all queues together.": "Это лимит для всего приложения, для всех очередей вместе."
+  "This is the limit for the whole app, all queues together.": "Это лимит для всего приложения, для всех очередей вместе.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Этот сайт воспроизводит только в браузере. Откройте страницу в браузере, включите воспроизведение и нажмите там кнопку GrabLine."
 }

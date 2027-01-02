@@ -1090,5 +1090,6 @@
   "No queues yet": "Ancora nessuna coda",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Una coda è un gruppo di download con limite, ordine e orari propri. Creane una per i file grandi che devono aspettare la notte, o per i video da scaricare uno alla volta.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Per spostare qui un download, fai clic destro su di esso nell’elenco Download, apri Coda e scegline una.",
-  "This is the limit for the whole app, all queues together.": "Questo è il limite per tutta l’app, con tutte le code insieme."
+  "This is the limit for the whole app, all queues together.": "Questo è il limite per tutta l’app, con tutte le code insieme.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Questo sito si riproduce solo in un browser. Apri la pagina nel tuo browser, avvia la riproduzione e fai clic lì sul pulsante GrabLine."
 }

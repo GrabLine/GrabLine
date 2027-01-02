@@ -1656,6 +1656,45 @@ def test_resolve_and_queue_takes_the_instant_panel_path(db: Database, tmp_path: 
         manager.shutdown()
 
 
+def test_what_the_page_played_is_kept_for_sites_that_refuse(
+    db: Database, tmp_path: Path, monkeypatch
+):
+    """Rumble refuses yt-dlp, but its page plays a file. "Start immediately" must not queue the
+    page blindly and lose that file, and a pasted link says what to do."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from app.core.resolver import Resolution
+    from app.ui import work_threads
+
+    _qapp()
+    settings = Settings(db)
+    settings.download_dir = tmp_path
+    manager = DownloadManager(db, settings=settings, max_concurrent=0)
+    try:
+        window = MainWindow(manager, settings)
+        window.resolver.smart.warm_up()
+        page = "https://rumble.com/vdmum1-a-dog.html"
+        played = "https://cdn.example/5fxxb.caa.1.mp4"
+        queued: list[str] = []
+        monkeypatch.setattr(manager, "add_smart_entry", lambda u, *a, **k: queued.append(u))
+        monkeypatch.setattr(work_threads.ResolveThread, "start", lambda self: None)
+        window._resolve_and_queue(page, "A dog", "1080p", (played,), None)
+        assert queued == [] and len(window._resolve_threads) == 1
+
+        begun: list[str] = []
+        monkeypatch.setattr(window, "begin_add_url", lambda u, **k: begun.append(u))
+        refused = Resolution(url=page, kind=None, message="HTTP Error 403")
+        window._on_resolved(refused, "A dog", "1080p", (played,), None)
+        assert begun == [played]
+
+        said: list[str] = []
+        monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: said.append(a[2]))
+        window._on_resolved(refused, None, None, (), None)
+        assert "press play" in said[0]
+    finally:
+        manager.shutdown()
+
+
 def test_video_quality_panel_survives_confirm_downloads_off(
     db: Database, tmp_path: Path, monkeypatch
 ):

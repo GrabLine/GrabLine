@@ -1090,5 +1090,6 @@
   "No queues yet": "Ainda não há filas",
   "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Uma fila é um grupo de downloads com limite, ordem e horário próprios. Crie uma para arquivos grandes que devem esperar a noite, ou para vídeos que devem ser baixados um de cada vez.",
   "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Para mover um download para cá, clique nele com o botão direito na lista Downloads, abra Fila e escolha uma.",
-  "This is the limit for the whole app, all queues together.": "Este é o limite do aplicativo inteiro, com todas as filas juntas."
+  "This is the limit for the whole app, all queues together.": "Este é o limite do aplicativo inteiro, com todas as filas juntas.",
+  "This site only plays in a browser. Open the page in your browser, press play, then click the GrabLine button there.": "Este site só reproduz em um navegador. Abra a página no seu navegador, aperte reproduzir e clique ali no botão do GrabLine."
 }
