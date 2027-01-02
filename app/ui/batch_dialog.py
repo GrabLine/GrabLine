@@ -83,6 +83,16 @@ class BatchImportThread(QThread):
         )
         if resolution.kind is None:
             return resolution.message or "nothing downloadable"
+        if resolution.kind is JobKind.TORRENT:
+            self._manager.add_torrent(resolution.url, queue_id=self._queue_id)
+            return None
+        if resolution.kind is JobKind.CLOUD:
+            self._manager.add_cloud(resolution.url, queue_id=self._queue_id)
+            return None
+        # A share link or a mirror page leads to the file's own address. A bad
+        # certificate the person accepted was for the link they gave, so that
+        # one is kept as it is.
+        link = url if self._insecure else resolution.url
         if resolution.kind is JobKind.SMART:
             if resolution.playlist is not None:
                 return "playlist, add it on its own to pick entries"
@@ -102,7 +112,7 @@ class BatchImportThread(QThread):
         if resolution.kind is JobKind.HLS:
             variant = resolution.variants[0] if resolution.variants else None
             self._manager.add_hls(
-                url, variant=variant, queue_id=self._queue_id, insecure=self._insecure
+                link, variant=variant, queue_id=self._queue_id, insecure=self._insecure
             )
             return None
         probe = resolution.probe
@@ -110,11 +120,11 @@ class BatchImportThread(QThread):
             probe.filename
             if probe is not None and probe.filename
             else naming.improved_filename(
-                url, None, probe.content_type if probe is not None else None
+                link, None, probe.content_type if probe is not None else None
             )
         )
         self._manager.add_url(
-            url,
+            link,
             filename=filename,
             probe=probe,
             queue_id=self._queue_id,

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.core import cloudlinks, net
+from app.core import cloudlinks, friendly, landing, net
 from app.core.errors import DownloadError
 from app.core.models import JobKind
 from app.core.probe import ProbeResult, probe
@@ -86,6 +86,8 @@ class Resolution:
     probe: ProbeResult | None = None  # set for DIRECT
     message: str | None = None  # set when kind is None
     variants: tuple[HlsVariant, ...] = ()  # set for HLS master playlists (F2.1)
+    #: A page led here, to another site than the one that was asked for.
+    led_off_site: bool = False
 
 
 def _hls_variants(
@@ -125,6 +127,55 @@ def _hls_variants(
         return ()
 
 
+def _why_not(error: str) -> str:
+    """What to say when the server did not answer as hoped. "No media here" would
+    be wrong for a dropped connection or a busy server: trying again helps there."""
+    if "refused this download" in error:
+        return error  # already says what to do about it
+    plain = friendly.describe(error)
+    if plain != error:
+        return plain
+    return f"No downloadable media was found at this address ({error})."
+
+
+#: Links of a page that are asked about before giving up on it.
+_MAX_LINKS = 3
+#: Enough for any "your download starts soon" page, and never a whole file.
+_MAX_PAGE_BYTES = 2_000_000
+
+
+def _content_type(result: ProbeResult) -> str:
+    return (result.content_type or "").split(";")[0].strip().lower()
+
+
+def _is_page(result: ProbeResult) -> bool:
+    return _content_type(result) in _HTML_CONTENT_TYPES
+
+
+def _read_page(client: httpx.Client, result: ProbeResult) -> str:
+    """The text of the web page ``result`` is about; empty when it cannot be read."""
+    headers = {"User-Agent": result.user_agent} if result.user_agent else {}
+    data = bytearray()
+    try:
+        with client.stream("GET", result.final_url, headers=headers) as response:
+            if response.status_code != 200:
+                return ""
+            for chunk in response.iter_bytes():
+                data += chunk
+                if len(data) >= _MAX_PAGE_BYTES:
+                    break
+            return data.decode(response.charset_encoding or "utf-8", "replace")
+    except (httpx.HTTPError, LookupError):
+        return ""
+
+
+def _is_file_host(url: str) -> bool:
+    """Gofile is a plain file host. The video engine refuses it by name, and
+    what it says about it would not help anyone get their file."""
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "gofile.io" or host.endswith(".gofile.io")
+
+
 class Resolver:
     def __init__(self, smart: SmartEngine | None = None) -> None:
         self.smart = smart or SmartEngine()
@@ -161,7 +212,7 @@ class Resolver:
         # A cloud *share* link (Drive/Dropbox/OneDrive/Nextcloud) becomes a
         # plain direct URL and downloads through the normal segmented engine.
         direct = cloudlinks.direct_download_url(url)
-        drive_file = cloudlinks.is_google_drive_file(url)
+        shared_file = cloudlinks.is_known_share(url)
         if direct is not None:
             headers = net.scoped_headers(headers, direct, url)
             url = direct
@@ -174,7 +225,8 @@ class Resolver:
         if refusal is not None:
             return Resolution(url=url, kind=None, message=refusal)
 
-        if not drive_file and self.smart.matches(url):
+        claimed: str | None = None  # what the site's video extractor had to say
+        if not shared_file and not _is_file_host(url) and self.smart.matches(url):
             try:
                 inspected = self.smart.inspect(
                     url,
@@ -187,10 +239,14 @@ class Resolver:
             except DownloadError as exc:
                 # A site extractor claimed the URL; its verdict is final -
                 # falling through to sniffing would just fail less clearly.
-                return Resolution(url=url, kind=None, message=str(exc))
-            if isinstance(inspected, PlaylistInfo):
-                return Resolution(url=url, kind=JobKind.SMART, playlist=inspected)
-            return Resolution(url=url, kind=JobKind.SMART, media=inspected)
+                # Except for a picture: extractors only look for videos.
+                claimed = str(exc)
+                if not (landing.is_picture_page(url) or landing.has_file_ending(url)):
+                    return Resolution(url=url, kind=None, message=claimed)
+            else:
+                if isinstance(inspected, PlaylistInfo):
+                    return Resolution(url=url, kind=JobKind.SMART, playlist=inspected)
+                return Resolution(url=url, kind=JobKind.SMART, media=inspected)
 
         path = urlsplit(url).path.lower()
         if path.endswith(_MANIFEST_SUFFIXES):
@@ -201,9 +257,9 @@ class Resolver:
             )
             return Resolution(url=url, kind=JobKind.HLS, variants=variants)
 
-        probe_headers = dict(headers or {})
+        probe_headers = net.named_headers(url, headers)
         referer = net.default_referer(url)
-        if referer:
+        if referer and not net.is_own_user_agent(probe_headers):
             probe_headers.setdefault("Referer", referer)
         try:
             with net.build_client(
@@ -219,13 +275,15 @@ class Resolver:
                 timeout=httpx.Timeout(20.0, connect=10.0),
             ) as client:
                 result = probe(client, url)
+                page = _read_page(client, result) if _is_page(result) else ""
+                found = self._follow(
+                    client, url, landing.certain_links(page, result.final_url), stay=insecure
+                )
+                if found is not None:
+                    return found
         except DownloadError as exc:
-            return Resolution(
-                url=url,
-                kind=None,
-                message=f"No downloadable media was found at this address ({exc}).",
-            )
-        content_type = (result.content_type or "").split(";")[0].strip().lower()
+            return Resolution(url=url, kind=None, message=claimed or _why_not(str(exc)))
+        content_type = _content_type(result)
         if content_type == "application/x-bittorrent":
             return Resolution(url=url, kind=JobKind.TORRENT)
         if content_type in _MANIFEST_CONTENT_TYPES:
@@ -236,6 +294,8 @@ class Resolver:
             )
             return Resolution(url=url, kind=JobKind.HLS, probe=result, variants=variants)
         if content_type in _HTML_CONTENT_TYPES:
+            if claimed is not None:
+                return Resolution(url=url, kind=None, message=claimed)
             # No site extractor claimed it and it's a web page, not a file. Before
             # giving up, let yt-dlp's generic extractor scrape the page for media
             # (og:video, <video>/<source>, JSON-LD, embedded m3u8) - this is how a
@@ -250,9 +310,79 @@ class Resolver:
             )
             if scraped is not None:
                 return scraped
+            with net.build_client(
+                proxy=proxy,
+                insecure=insecure,
+                credential_origin=url,
+                headers=probe_headers,
+                follow_redirects=True,
+                http2=True,
+                timeout=httpx.Timeout(20.0, connect=10.0),
+            ) as client:
+                found = self._follow(
+                    client, url, landing.likely_links(page, result.final_url), stay=insecure
+                )
+            if found is not None:
+                return found
             # Saving a streaming site's page as lecture.html helps nobody.
             return Resolution(url=url, kind=None, message=_HTML_MESSAGE)
         return Resolution(url=url, kind=JobKind.DIRECT, probe=result)
+
+    def _follow(
+        self, client: httpx.Client, asked: str, links: list[str], *, stay: bool, again: bool = True
+    ) -> Resolution | None:
+        """The first of ``links`` that is a file. A link may lead to one more
+        page of the same kind, as a "choose a mirror" step does. The page chose
+        these addresses, not the person, so every step is checked."""
+
+        def check(request: httpx.Request) -> None:
+            if net.host_of(str(request.url)) != net.host_of(asked):
+                net.refuse_if_link_local(str(request.url))
+
+        hooks = client.event_hooks
+        client.event_hooks = {**hooks, "request": [*hooks.get("request", []), check]}
+        try:
+            return self._first_file(client, asked, links, stay=stay, again=again)
+        finally:
+            client.event_hooks = hooks
+
+    def _first_file(
+        self, client: httpx.Client, asked: str, links: list[str], *, stay: bool, again: bool
+    ) -> Resolution | None:
+        for link in links[:_MAX_LINKS]:
+            if asked.lower().startswith("https:") and link.lower().startswith("http:"):
+                # A page opened over HTTPS must not lead to an open connection.
+                link = "https:" + link[len("http:") :]
+            off_site = net.host_of(link) != net.host_of(asked)
+            if off_site and stay:
+                continue
+            try:
+                if urlsplit(link).path.lower().endswith(".torrent"):
+                    if off_site:
+                        net.refuse_if_link_local(link)
+                    return Resolution(url=link, kind=JobKind.TORRENT, led_off_site=off_site)
+                result = probe(client, link)
+            except (DownloadError, ValueError):
+                continue
+            content_type = _content_type(result)
+            if content_type == "application/x-bittorrent":
+                return Resolution(url=link, kind=JobKind.TORRENT, led_off_site=off_site)
+            if content_type in _MANIFEST_CONTENT_TYPES:
+                continue
+            if content_type not in _HTML_CONTENT_TYPES:
+                return Resolution(
+                    url=link, kind=JobKind.DIRECT, probe=result, led_off_site=off_site
+                )
+            if again:
+                try:
+                    page = _read_page(client, result)
+                except ValueError:
+                    continue
+                further = landing.certain_links(page, result.final_url)
+                found = self._first_file(client, asked, further, stay=stay, again=False)
+                if found is not None:
+                    return found
+        return None
 
     def _try_generic(
         self,

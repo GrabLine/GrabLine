@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from app.core.i18n import t
 from app.core.settings import Settings
-from app.ui import components, design, theme
+from app.ui import components, density, design, theme
 from app.ui.icons import svg_icon
 from app.ui.settings_dialog import SettingsDialog
 
@@ -124,9 +124,8 @@ class SettingsView(QWidget):
             self._titles.append(title)
             self._list.addItem(QListWidgetItem(title))
         clay.addWidget(self._stack, 1)
-        # As wide as the longest section name, which depends on the language.
-        self._list.ensurePolished()
-        nav.setFixedWidth(min(270, max(196, self._list.sizeHintForColumn(0) + 32)))
+        self._nav = nav
+        self.fit_nav()
 
         footer = QFrame()
         footer.setObjectName("SettingsFooter")
@@ -157,6 +156,13 @@ class SettingsView(QWidget):
         self._edit_check.timeout.connect(self._show_unsaved)
         self._dialog.edited.connect(self._edit_check.start)
         self._show_unsaved()
+
+    def fit_nav(self) -> None:
+        """As wide as the longest section name, which depends on the language
+        and the app size."""
+        self._list.ensurePolished()
+        widest = self._list.sizeHintForColumn(0) + 32
+        self._nav.setFixedWidth(min(270, max(design.dp(196, 168), widest)))
 
     def has_unsaved_changes(self) -> bool:
         return self._dialog.has_changes()
@@ -196,6 +202,7 @@ class SettingsView(QWidget):
             layout.addWidget(page)
             layout.addStretch(1)
         page.show()
+        density.fit(holder)
         scroll.setWidget(holder)
         placeholder = self._stack.widget(index)
         assert placeholder is not None

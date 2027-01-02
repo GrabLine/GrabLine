@@ -31,7 +31,7 @@ from app.core.i18n import t
 from app.core.manager import DownloadManager
 from app.core.settings import Settings
 from app.db.database import Database
-from app.ui import theme
+from app.ui import design, theme
 from app.ui.clipboard import ClipboardWatcher
 from app.ui.icon import make_app_icon
 from app.ui.main_window import MainWindow
@@ -292,6 +292,7 @@ def main() -> int:
     app.setLayoutDirection(
         Qt.LayoutDirection.RightToLeft if i18n.is_rtl() else Qt.LayoutDirection.LeftToRight
     )
+    design.set_compact(settings.ui_density == "compact")
     theme.apply_theme(app, settings.theme, accent=settings.accent_color or None)
     manager = DownloadManager(db, settings=settings)
 

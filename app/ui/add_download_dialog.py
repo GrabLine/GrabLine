@@ -243,6 +243,7 @@ class AddUrlDialog(chrome.Dialog):
         self,
         *,
         queues: Sequence[tuple[int | None, str]] | None = None,
+        selected_queue: int | None = AUTO_QUEUE,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -262,6 +263,8 @@ class AddUrlDialog(chrome.Dialog):
         self._queue = QComboBox()
         for queue_id, name in queues if queues is not None else [(None, t(DEFAULT_QUEUE_LABEL))]:
             self._queue.addItem(name, queue_id)
+            if queue_id == selected_queue:
+                self._queue.setCurrentIndex(self._queue.count() - 1)
         form.addRow(t("Queue"), self._queue)
         layout.addLayout(form)
 

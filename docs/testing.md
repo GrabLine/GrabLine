@@ -76,6 +76,16 @@ Use [disposable guest checks](../scripts/windows_qa/guest/README.md) for
 installation/uninstallation, upgrade, startup/login/reboot and power actions.
 Windows Sandbox supports a subset and cannot certify persistent reboot/login.
 
+Real websites are checked by hand, not in CI, because sites change and limit
+repeated requests. `scripts/site_check.py` downloads from the links in
+`scripts/site_check_links.json` through the real resolver and downloader, into a
+temporary folder:
+
+```
+python scripts/site_check.py --jobs 8 --timeout 90
+python scripts/site_check.py google-drive imgur
+```
+
 ## CI scope
 
 [CI](../.github/workflows/ci.yml) runs the full non-public-network Python suite,

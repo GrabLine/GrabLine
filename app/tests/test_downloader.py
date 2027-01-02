@@ -867,6 +867,34 @@ def test_range_refusal_restarts_as_clean_full_download(
     assert not db.get_job(job.id).resumable
 
 
+def test_a_server_that_sends_the_wrong_part_gets_one_plain_download(db, dest, monkeypatch):
+    """Some sites answer a range with another part of the file every time."""
+    import httpx
+
+    data = payload(2 * MB, 72)
+    requests = []
+
+    def respond(request):
+        span = request.headers.get("Range")
+        requests.append(span)
+        if span is None:
+            return httpx.Response(200, stream=httpx.ByteStream(data))
+        if span == "bytes=0-0":
+            answer = f"bytes 0-0/{len(data)}"
+        else:
+            answer = f"bytes {len(data) - 1}-{len(data) - 1}/{len(data)}"
+        return httpx.Response(206, headers={"Content-Range": answer}, content=data[-1:])
+
+    monkeypatch.setattr(
+        "app.core.downloader.net.build_client",
+        lambda **kw: httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    job = db.create_job("https://example.test/file.zip", str(dest), "file.zip")
+    assert SegmentedDownload(db, job, connections=4).run() is JobStatus.COMPLETED
+    assert (dest / "file.zip").read_bytes() == data
+    assert requests.count(None) == 1
+
+
 def test_new_segments_send_resource_validator(server, db, dest):
     data = payload(2 * MB, 19)
     url = server.add("/conditional.bin", data, etag='"version-one"')

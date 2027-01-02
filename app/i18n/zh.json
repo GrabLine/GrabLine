@@ -350,7 +350,6 @@
   "Limit speed": "限速",
   "Limit speed…": "限制速度…",
   "Links on this page": "此页面上的链接",
-  "List density:": "列表密度：",
   "Listen port:": "监听端口：",
   "Listing remote folder …": "正在列出远程文件夹…",
   "Load file…": "加载文件…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "优先加密节点",
   "Prefer highest quality over a fast start": "优先选择最高画质而非快速开始",
   "Preselect playlist entries:": "预选播放列表条目：",
-  "Press New queue to group downloads and limit how many run at once.": "按「新建队列」可将下载分组，并限制同时运行的数量。",
   "Preview archive…": "预览压缩包…",
   "Previous page": "上一页",
   "Priority": "优先级",
@@ -1083,5 +1081,14 @@
   "Active downloads": "进行中的下载",
   "Speed, last 30 seconds": "速度，最近 30 秒",
   "This torrent is already in your downloads.": "此种子已在你的下载列表中。",
-  "The download folder is not available. Connect the drive, or choose another folder.": "下载文件夹不可用。请连接驱动器或选择其他文件夹。"
+  "The download folder is not available. Connect the drive, or choose another folder.": "下载文件夹不可用。请连接驱动器或选择其他文件夹。",
+  "App size:": "应用大小：",
+  "Queue: {name}": "队列：{name}",
+  "Show all downloads": "显示所有下载",
+  "Edit": "编辑",
+  "Show downloads": "显示下载",
+  "No queues yet": "还没有队列",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "队列是一组下载，有自己的数量上限、顺序和时段。可以为需要等到夜里的大文件，或需要逐个下载的视频建一个队列。",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "要把下载移到这里，请在“下载”列表中右键点击它，打开“队列”并选择一个。",
+  "This is the limit for the whole app, all queues together.": "这是整个应用的上限，所有队列合计。"
 }

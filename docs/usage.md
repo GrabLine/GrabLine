@@ -1,13 +1,20 @@
 # Using GrabLine
 
 For installation and pairing, start with the [install guide](install.md).
-This guide describes the 1.32.15 interface; translated labels may differ.
+This guide describes the 1.35.0 interface; translated labels may differ.
 
 ## Add and manage downloads
 
 Paste a file URL into Add Download, drop a URL onto the window, or use the
 browser extension. Review the destination, filename and queue before starting.
 Existing filenames receive a numbered alternative rather than being overwritten.
+
+The link can also be the page a site shows before the file: a mirror page, a
+project page on SourceForge, a picture's page, or a share link from Google Drive,
+OneDrive, Dropbox, Box and similar services. GrabLine looks for the file on that
+page. Some sites only hand the file to a browser, because they ask for a sign-in,
+a captcha or a human check. Open those in your browser and use the
+[browser extension](install.md).
 
 Use the Downloads view to pause, resume, cancel, retry or inspect a job. The
 details drawer exposes transfer information and the destination. Search and
@@ -60,9 +67,11 @@ does not migrate those keyring secrets. SSH host-key changes require inspection.
 
 ## Queues and scheduling
 
-Use Queue Manager for named queues, concurrency and dependencies. Select a queue
-when adding work. A queued job may be waiting for a slot, dependency, time window,
-network condition or explicit start. Check both job and queue state before
+Use Queue Manager for named queues, concurrency and dependencies. **New queue** makes
+one and opens its settings; **Edit** opens them again later. To put a download in a
+queue, press **Add a link** on the queue, or right-click a download and open **Queue**.
+**Show downloads** lists only that queue's downloads. A queued job may be waiting
+for a slot, dependency, time window, network condition or explicit start. Check both job and queue state before
 assuming it is stuck. Bandwidth limits can apply globally, per host and per job.
 
 Queue-finished actions can quit the app or request an OS power/session action.
