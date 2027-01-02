@@ -148,6 +148,8 @@ async function renderQuickActions(tab) {
     byId("page-title").textContent = "This page can't be downloaded";
     byId("page-host").textContent = "Open a website, then come back here.";
     for (const button of buttons) button.disabled = true;
+    byId("media-list").querySelector(".empty").textContent =
+      "Nothing to find here. Open a website first.";
     return;
   }
   byId("page-title").textContent = tab.title || tab.url;

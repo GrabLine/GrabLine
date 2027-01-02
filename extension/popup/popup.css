@@ -13,7 +13,7 @@
   --surface: #ffffff;
   --surface2: #f5f7fa;
   --bar: #eaeef4;
-  --hover: #eef3fb;
+  --hover: #d6e0f0;
   --selected: #d3dff7;
   --border: #dbe0ea;
   --control: #7f8ba0;
@@ -35,7 +35,7 @@
     --surface: #121821;
     --surface2: #182030;
     --bar: #0c1018;
-    --hover: #172033;
+    --hover: #26324a;
     --selected: #14284f;
     --border: #1e2736;
     --control: #6b7890;
@@ -208,7 +208,7 @@ button {
   border-radius: 6px;
   cursor: pointer;
 }
-button:hover {
+button:enabled:hover {
   background: var(--hover);
   border-color: var(--accent);
 }
@@ -217,7 +217,7 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
 }
-button.primary:hover {
+button.primary:enabled:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -240,7 +240,7 @@ button.icon-button {
   background: none;
   border-color: transparent;
 }
-button.icon-button:hover {
+button.icon-button:enabled:hover {
   background: var(--hover);
 }
 
@@ -276,7 +276,7 @@ button.icon-button:hover {
   background: none;
   border-color: transparent;
 }
-.paste-row button:hover {
+.paste-row button:enabled:hover {
   background: var(--hover);
 }
 
