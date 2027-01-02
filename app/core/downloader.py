@@ -107,6 +107,15 @@ class _Retry(Exception):
     """Internal: the current attempt failed but the segment may be retried."""
 
 
+class _WrongRange(_Retry):
+    """A 206 that is not the range we asked for. Retried like any other hiccup;
+    a server that keeps doing it is downloaded in one piece instead."""
+
+
+#: Packings httpx unpacks with nothing but the standard library.
+_UNPACKABLE = frozenset({"gzip", "x-gzip", "deflate"})
+
+
 class _Pushback(_Retry):
     """The server refused this request the way a rate limiter does. Carries the
     server's own Retry-After delay when it sent one."""
@@ -276,6 +285,9 @@ class SegmentedDownload:
         #: Accept an invalid/self-signed certificate for this download only
         #: (the manager passes ``global setting OR this job's override``).
         self.insecure = insecure
+        headers = net.named_headers(job.url, headers)
+        if net.asks_for_names(job.url):
+            connections = min(connections, net.POLITE_CONNECTIONS)
         self.connections = connections
         self.max_retries = max_retries
         self.max_pushback_retries = max_pushback_retries
@@ -309,9 +321,9 @@ class SegmentedDownload:
         # Referer/Cookie/User-Agent) go on last and win over these defaults.
         request_headers: dict[str, str] = {"Accept-Encoding": "identity"}
         referer = net.default_referer(job.url)
-        if referer:
+        if referer and not net.is_own_user_agent(headers):
             request_headers["Referer"] = referer
-        request_headers.update(headers or {})
+        request_headers.update(headers)
         self._client = net.build_client(
             proxy=proxy,
             bypass_hosts=bypass_hosts,
@@ -451,14 +463,14 @@ class SegmentedDownload:
         # multi-second "nothing happening" gap before workers start). Resume
         # always re-probes so ETag / size changes still force a restart.
         if segments:
-            result = probe(self._client, job.url)
+            result = self._ask_server()
         else:
             cached = self._probe_from_job()
             if cached is not None:
                 log.debug("job %s: reusing resolve-time probe", job.id)
                 result = cached
             else:
-                result = probe(self._client, job.url)
+                result = self._ask_server()
         resolved_name = naming.resolve_download_name(
             job.filename,
             url=job.url,
@@ -498,12 +510,22 @@ class SegmentedDownload:
         self._segments = segments
         self._preallocate(part)
 
+    def _ask_server(self) -> ProbeResult:
+        result = probe(self._client, self.job.url)
+        if result.user_agent:
+            # It only answers to this name, so every later request uses it too.
+            self._client.headers["User-Agent"] = result.user_agent
+            self._client.headers.pop("Referer", None)
+        return result
+
     def _range_validator(self) -> str | None:
         """The strongest If-Range value this job has. A strong ETag is exact; a
         weak one (``W/"..."``) is explicitly not usable for byte ranges, so
         Last-Modified is preferred over it."""
         etag = (self.job.etag or "").strip()
-        if etag and not etag.upper().startswith("W/"):
+        # One without quotes is malformed: Wikimedia sends those, and then does
+        # not know them again in If-Range.
+        if len(etag) > 2 and etag.startswith('"') and etag.endswith('"'):
             return etag
         return (self.job.last_modified or "").strip() or None
 
@@ -818,7 +840,9 @@ class SegmentedDownload:
                         "GrabLine button."
                     ) from exc
                 self._stop_event.wait(self._pushback_delay(exc, pushbacks))
-            except (httpx.TransportError, _Retry) as exc:
+            except (httpx.TransportError, httpx.DecodingError, _Retry) as exc:
+                if isinstance(exc, httpx.DecodingError):
+                    exc = _Retry(f"server sent damaged gzip-compressed bytes: {exc}")
                 if segment.downloaded > downloaded_before:
                     attempts = 0  # forward progress earns fresh retries
                 attempts += 1
@@ -828,6 +852,8 @@ class SegmentedDownload:
                     # dead CDN node); the original URL will redirect afresh.
                     self._distrust_final_url()
                 if attempts > self.max_retries:
+                    if isinstance(exc, _WrongRange):
+                        raise _FullStream() from exc
                     raise DownloadError(
                         f"segment {segment.index}: giving up after "
                         f"{self.max_retries} retries ({exc})"
@@ -933,18 +959,19 @@ class SegmentedDownload:
 
     @staticmethod
     def _reject_encoded(response: httpx.Response, segment: Segment) -> None:
-        """Refuse a body the server compressed anyway.
+        """Refuse a *part* the server compressed anyway.
 
         Segments are written straight off the wire (``iter_raw``), which is the
         only reading that keeps byte offsets meaning what Content-Range says
         they mean. Every request asks for ``identity``; a server that ignores
         that and gzips regardless would have us write compressed bytes into the
         file at ranges that describe the plain one. Retrying is right - the
-        redirect chain often lands somewhere that honors the header.
+        redirect chain often lands somewhere that honors the header - and a
+        server that never does is downloaded in one piece and unpacked.
         """
-        encoding = (response.headers.get("content-encoding") or "").strip().lower()
-        if encoding and encoding != "identity":
-            raise _Retry(f"segment {segment.index}: server sent {encoding}-compressed bytes")
+        encoding = net.content_encoding(response.headers, str(response.url))
+        if encoding:
+            raise _WrongRange(f"segment {segment.index}: server sent {encoding}-compressed bytes")
 
     def _check_content_range(
         self, response: httpx.Response, offset: int, end: int, segment: Segment
@@ -960,17 +987,19 @@ class SegmentedDownload:
         raw = response.headers.get("content-range", "")
         match = _CONTENT_RANGE.match(raw)
         if match is None:
-            raise _Retry(f"segment {segment.index}: 206 without a usable Content-Range ({raw!r})")
+            raise _WrongRange(
+                f"segment {segment.index}: 206 without a usable Content-Range ({raw!r})"
+            )
         start, last, total = int(match.group(1)), int(match.group(2)), match.group(3)
         if start != offset:
-            raise _Retry(
+            raise _WrongRange(
                 f"segment {segment.index}: server answered byte {start}, expected {offset}"
             )
         if last < start or last > end:
             # More than we asked for would run past this segment into the next
             # one's bytes; less is fine (a short range is topped up on the next
             # pass) as long as it starts where we asked.
-            raise _Retry(
+            raise _WrongRange(
                 f"segment {segment.index}: server answered bytes {start}-{last}, "
                 f"expected to end by {end}"
             )
@@ -1075,12 +1104,19 @@ class SegmentedDownload:
         with self._client.stream("GET", self._request_url()) as response:
             if response.status_code != 200:
                 self._reject_status(response, segment)
-            self._reject_encoded(response, segment)
             self._check_response_content(response.headers.get("content-type"))
             length = response.headers.get("content-length")
             expected = int(length) if length and length.isdigit() else None
+            encoding = net.content_encoding(response.headers, str(response.url))
+            if encoding and encoding not in _UNPACKABLE:
+                raise _Retry(f"server sent {encoding}-compressed bytes")
+            if encoding:
+                expected = None  # counts packed bytes; the unpacker checks the end itself
             handle.seek(segment.start)
-            for chunk in response.iter_raw():
+            # A server that packs the body whatever it is asked sends the whole
+            # file in order here, so it can simply be unpacked on the way.
+            chunks = response.iter_bytes() if encoding else response.iter_raw()
+            for chunk in chunks:
                 if self._stop_event.is_set():
                     return
                 if not chunk:

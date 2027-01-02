@@ -350,7 +350,6 @@
   "Limit speed": "Limiter la vitesse",
   "Limit speed…": "Limiter la vitesse…",
   "Links on this page": "Liens sur cette page",
-  "List density:": "Densité de la liste :",
   "Listen port:": "Port d'écoute :",
   "Listing remote folder …": "Listage du dossier distant…",
   "Load file…": "Charger un fichier…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "Préférer les pairs chiffrés",
   "Prefer highest quality over a fast start": "Privilégier la qualité maximale plutôt qu'un démarrage rapide",
   "Preselect playlist entries:": "Présélectionner les entrées de la liste :",
-  "Press New queue to group downloads and limit how many run at once.": "Appuyez sur « Nouvelle file » pour regrouper des téléchargements et limiter le nombre simultané.",
   "Preview archive…": "Aperçu de l'archive…",
   "Previous page": "Page précédente",
   "Priority": "Priorité",
@@ -1083,5 +1081,14 @@
   "Active downloads": "Téléchargements actifs",
   "Speed, last 30 seconds": "Vitesse, 30 dernières secondes",
   "This torrent is already in your downloads.": "Ce torrent est déjà dans vos téléchargements.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "Le dossier de téléchargement n'est pas disponible. Connectez le disque ou choisissez un autre dossier."
+  "The download folder is not available. Connect the drive, or choose another folder.": "Le dossier de téléchargement n'est pas disponible. Connectez le disque ou choisissez un autre dossier.",
+  "App size:": "Taille de l’application :",
+  "Queue: {name}": "File : {name}",
+  "Show all downloads": "Afficher tous les téléchargements",
+  "Edit": "Modifier",
+  "Show downloads": "Afficher les téléchargements",
+  "No queues yet": "Aucune file pour l’instant",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Une file est un groupe de téléchargements avec sa propre limite, son ordre et ses horaires. Créez-en une pour les gros fichiers qui doivent attendre la nuit, ou pour les vidéos à télécharger une par une.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Pour déplacer un téléchargement ici, faites un clic droit dessus dans la liste Téléchargements, ouvrez File et choisissez-en une.",
+  "This is the limit for the whole app, all queues together.": "C’est la limite pour toute l’application, toutes files confondues."
 }

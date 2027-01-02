@@ -79,6 +79,68 @@ def _onedrive(url: str, parts: SplitResult) -> str | None:
     return f"https://api.onedrive.com/v1.0/shares/u!{token}/root/content"
 
 
+#: What a Google editor's file is saved as, by the word in its address.
+_GOOGLE_EXPORTS = {
+    "document": "docx",
+    "spreadsheets": "xlsx",
+    "presentation": "pptx",
+    "drawings": "png",
+}
+_GOOGLE_DOC = re.compile(r"/(document|spreadsheets|presentation|drawings)(?:/u/\d+)?/d/([-\w]+)")
+
+
+def _google_docs(url: str, parts: SplitResult) -> str | None:
+    """A Google document, sheet or presentation, as an Office file."""
+    if (parts.hostname or "").lower() != "docs.google.com":
+        return None
+    match = _GOOGLE_DOC.match(parts.path)
+    if not match or match.group(2) == "e":  # /d/e/... is a published web page
+        return None
+    if "/export" in parts.path:
+        return url
+    kind, file_id = match.groups()
+    extension = _GOOGLE_EXPORTS[kind]
+    if kind in ("presentation", "drawings"):
+        return f"https://docs.google.com/{kind}/d/{file_id}/export/{extension}"
+    return f"https://docs.google.com/{kind}/d/{file_id}/export?format={extension}"
+
+
+#: A file's page on a code host, and the word that turns it into the file.
+_CODE_PAGES = (
+    ("github.com", re.compile(r"(/[^/]+/[^/]+)/blob/(.+)"), r"\1/raw/\2"),
+    ("huggingface.co", re.compile(r"(/.+?)/blob/(.+)"), r"\1/resolve/\2"),
+    ("gitlab.com", re.compile(r"(/.+?/-)/blob/(.+)"), r"\1/raw/\2"),
+    ("codeberg.org", re.compile(r"(/[^/]+/[^/]+)/src/(.+)"), r"\1/raw/\2"),
+    ("bitbucket.org", re.compile(r"(/[^/]+/[^/]+)/src/([^/]+/.+)"), r"\1/raw/\2"),
+)
+
+
+def _code_page(url: str, parts: SplitResult) -> str | None:
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    for known, page, raw in _CODE_PAGES:
+        if host == known and (match := page.fullmatch(parts.path)):
+            # A folder's page has no file behind it.
+            if known == "codeberg.org" and "." not in parts.path.rsplit("/", 1)[-1]:
+                return None
+            return urlunsplit((parts.scheme, parts.netloc, match.expand(raw), "", ""))
+    return None
+
+
+def _pixeldrain(url: str, parts: SplitResult) -> str | None:
+    if not _is_provider_host(parts, "pixeldrain.com"):
+        return None
+    match = re.fullmatch(r"/u/([-\w]+)/?", parts.path)
+    return f"https://pixeldrain.com/api/file/{match.group(1)}?download" if match else None
+
+
+def _sourceforge(url: str, parts: SplitResult) -> str | None:
+    """A project's page: its big green button gives the latest version."""
+    if (parts.hostname or "").lower().removeprefix("www.") != "sourceforge.net":
+        return None
+    match = re.fullmatch(r"(/projects/[-\w.]+)(?:/files)?/?", parts.path)
+    return f"https://sourceforge.net{match.group(1)}/files/latest/download" if match else None
+
+
 #: Hosts whose /s/ links are handled by their own transform, not Nextcloud's.
 _OTHER_SHARE_HOSTS = ("box.com", "dropbox.com", "google.com", "onedrive.live.com")
 
@@ -116,7 +178,27 @@ def _box(url: str, parts: SplitResult) -> str | None:
     return None
 
 
-_TRANSFORMS = (_google_drive, _dropbox, _onedrive, _nextcloud, _box)
+#: Services recognised by their own address; what they return is a file, so no
+#: video extractor needs to look at it first.
+_KNOWN_SERVICES = (
+    _google_drive,
+    _google_docs,
+    _dropbox,
+    _onedrive,
+    _box,
+    _code_page,
+    _pixeldrain,
+    _sourceforge,
+)
+_TRANSFORMS = (*_KNOWN_SERVICES, _nextcloud)
+
+
+def is_known_share(url: str) -> bool:
+    """Whether ``url`` is a file share of a service GrabLine knows by name."""
+    parts = urlsplit(url)
+    return parts.scheme in ("http", "https") and any(
+        transform(url, parts) is not None for transform in _KNOWN_SERVICES
+    )
 
 
 def direct_download_url(url: str) -> str | None:

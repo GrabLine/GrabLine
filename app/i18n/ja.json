@@ -350,7 +350,6 @@
   "Limit speed": "速度を制限",
   "Limit speed…": "速度を制限…",
   "Links on this page": "このページのリンク",
-  "List density:": "リストの密度:",
   "Listen port:": "リッスンポート:",
   "Listing remote folder …": "リモートフォルダを一覧表示中…",
   "Load file…": "ファイルを読み込む…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "暗号化ピアを優先",
   "Prefer highest quality over a fast start": "開始の速さより最高画質を優先する",
   "Preselect playlist entries:": "プレイリスト項目を事前選択:",
-  "Press New queue to group downloads and limit how many run at once.": "「新しいキュー」を押すと、ダウンロードをまとめて同時実行数を制限できます。",
   "Preview archive…": "アーカイブをプレビュー…",
   "Previous page": "前のページ",
   "Priority": "優先度",
@@ -1083,5 +1081,14 @@
   "Active downloads": "進行中のダウンロード",
   "Speed, last 30 seconds": "速度（直近30秒）",
   "This torrent is already in your downloads.": "このトレントはすでにダウンロードにあります。",
-  "The download folder is not available. Connect the drive, or choose another folder.": "ダウンロード先のフォルダーを使用できません。ドライブを接続するか、別のフォルダーを選んでください。"
+  "The download folder is not available. Connect the drive, or choose another folder.": "ダウンロード先のフォルダーを使用できません。ドライブを接続するか、別のフォルダーを選んでください。",
+  "App size:": "アプリのサイズ:",
+  "Queue: {name}": "キュー: {name}",
+  "Show all downloads": "すべてのダウンロードを表示",
+  "Edit": "編集",
+  "Show downloads": "ダウンロードを表示",
+  "No queues yet": "キューはまだありません",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "キューは、独自の上限、順序、時間帯を持つダウンロードのグループです。夜まで待たせたい大きなファイルや、1つずつダウンロードしたい動画のために作成できます。",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "ダウンロードをここに移すには、「ダウンロード」の一覧で右クリックし、「キュー」を開いて選びます。",
+  "This is the limit for the whole app, all queues together.": "これはアプリ全体の上限で、すべてのキューの合計です。"
 }

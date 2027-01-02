@@ -961,7 +961,7 @@ def test_a_long_job_name_never_widens_the_queue_page(db: Database, dest: Path):
     try:
         queue = manager.create_queue("movies")
         view = QueueView(manager)
-        view.resize(420, 600)
+        view.resize(520, 600)
         view.show()
 
         enormous = (
@@ -986,7 +986,7 @@ def test_a_long_job_name_never_widens_the_queue_page(db: Database, dest: Path):
         view._apply_stats(widgets, stats)
         QApplication.processEvents()
         assert widgets.active.full_text() == enormous
-        assert widgets.active.text() != enormous  # painted elided at 420px
+        assert widgets.active.text() != enormous  # painted elided at 520px
         assert widgets.active.toolTip() == plain_tooltip(enormous)
         assert not widgets.bar.isTextVisible()  # a 6px bar has no room for text
         assert widgets.readout.isVisible()  # the figures get their own line

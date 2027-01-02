@@ -350,7 +350,6 @@
   "Limit speed": "Hızı sınırla",
   "Limit speed…": "Hızı sınırla…",
   "Links on this page": "Bu sayfadaki bağlantılar",
-  "List density:": "Liste yoğunluğu:",
   "Listen port:": "Dinleme bağlantı noktası:",
   "Listing remote folder …": "Uzak klasör listeleniyor…",
   "Load file…": "Dosya yükle…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "Şifreli eşleri tercih et",
   "Prefer highest quality over a fast start": "Hızlı başlangıç yerine en yüksek kaliteyi yeğle",
   "Preselect playlist entries:": "Oynatma listesi öğelerini önceden seç:",
-  "Press New queue to group downloads and limit how many run at once.": "İndirmeleri gruplamak ve aynı anda kaçının çalışacağını sınırlamak için 'Yeni kuyruk'a basın.",
   "Preview archive…": "Arşivi önizle…",
   "Previous page": "Önceki sayfa",
   "Priority": "Öncelik",
@@ -1083,5 +1081,14 @@
   "Active downloads": "Etkin indirmeler",
   "Speed, last 30 seconds": "Hız, son 30 saniye",
   "This torrent is already in your downloads.": "Bu torrent zaten indirmelerinde.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "İndirme klasörü kullanılamıyor. Sürücüyü bağlayın veya başka bir klasör seçin."
+  "The download folder is not available. Connect the drive, or choose another folder.": "İndirme klasörü kullanılamıyor. Sürücüyü bağlayın veya başka bir klasör seçin.",
+  "App size:": "Uygulama boyutu:",
+  "Queue: {name}": "Kuyruk: {name}",
+  "Show all downloads": "Tüm indirmeleri göster",
+  "Edit": "Düzenle",
+  "Show downloads": "İndirmeleri göster",
+  "No queues yet": "Henüz kuyruk yok",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Kuyruk, kendi sınırı, sırası ve saatleri olan bir indirme grubudur. Geceyi beklemesi gereken büyük dosyalar veya tek tek indirilmesi gereken videolar için bir tane oluşturun.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Bir indirmeyi buraya taşımak için İndirilenler listesinde ona sağ tıklayın, Kuyruk menüsünü açın ve birini seçin.",
+  "This is the limit for the whole app, all queues together.": "Bu, tüm kuyruklar birlikte, uygulamanın tamamı için sınırdır."
 }

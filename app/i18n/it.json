@@ -350,7 +350,6 @@
   "Limit speed": "Limita velocità",
   "Limit speed…": "Limita velocità…",
   "Links on this page": "Link in questa pagina",
-  "List density:": "Densità elenco:",
   "Listen port:": "Porta di ascolto:",
   "Listing remote folder …": "Elenco della cartella remota…",
   "Load file…": "Carica file…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "Preferisci peer crittografati",
   "Prefer highest quality over a fast start": "Preferisci la qualità massima a un avvio rapido",
   "Preselect playlist entries:": "Preseleziona voci della playlist:",
-  "Press New queue to group downloads and limit how many run at once.": "Premi «Nuova coda» per raggruppare i download e limitare quanti ne partono insieme.",
   "Preview archive…": "Anteprima archivio…",
   "Previous page": "Pagina precedente",
   "Priority": "Priorità",
@@ -1083,5 +1081,14 @@
   "Active downloads": "Download attivi",
   "Speed, last 30 seconds": "Velocità, ultimi 30 secondi",
   "This torrent is already in your downloads.": "Questo torrent è già nei tuoi download.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "La cartella di download non è disponibile. Collega l'unità o scegli un'altra cartella."
+  "The download folder is not available. Connect the drive, or choose another folder.": "La cartella di download non è disponibile. Collega l'unità o scegli un'altra cartella.",
+  "App size:": "Dimensione dell’app:",
+  "Queue: {name}": "Coda: {name}",
+  "Show all downloads": "Mostra tutti i download",
+  "Edit": "Modifica",
+  "Show downloads": "Mostra i download",
+  "No queues yet": "Ancora nessuna coda",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Una coda è un gruppo di download con limite, ordine e orari propri. Creane una per i file grandi che devono aspettare la notte, o per i video da scaricare uno alla volta.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Per spostare qui un download, fai clic destro su di esso nell’elenco Download, apri Coda e scegline una.",
+  "This is the limit for the whole app, all queues together.": "Questo è il limite per tutta l’app, con tutte le code insieme."
 }

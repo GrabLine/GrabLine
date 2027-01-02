@@ -350,7 +350,6 @@
   "Limit speed": "تحديد السرعة",
   "Limit speed…": "تحديد السرعة…",
   "Links on this page": "روابط في هذه الصفحة",
-  "List density:": "كثافة القائمة:",
   "Listen port:": "منفذ الاستماع:",
   "Listing remote folder …": "سرد المجلد البعيد…",
   "Load file…": "تحميل ملف…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "تفضيل الأقران المشفَّرين",
   "Prefer highest quality over a fast start": "تفضيل أعلى جودة على البدء السريع",
   "Preselect playlist entries:": "تحديد عناصر قائمة التشغيل مسبقًا:",
-  "Press New queue to group downloads and limit how many run at once.": "اضغط «قائمة انتظار جديدة» لتجميع التنزيلات وتحديد عدد ما يعمل منها في وقت واحد.",
   "Preview archive…": "معاينة الأرشيف…",
   "Previous page": "الصفحة السابقة",
   "Priority": "الأولوية",
@@ -1083,5 +1081,14 @@
   "Active downloads": "التنزيلات النشطة",
   "Speed, last 30 seconds": "السرعة، آخر 30 ثانية",
   "This torrent is already in your downloads.": "هذا التورنت موجود بالفعل في تنزيلاتك.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "مجلد التنزيل غير متاح. صِل محرك الأقراص أو اختر مجلدًا آخر."
+  "The download folder is not available. Connect the drive, or choose another folder.": "مجلد التنزيل غير متاح. صِل محرك الأقراص أو اختر مجلدًا آخر.",
+  "App size:": "حجم التطبيق:",
+  "Queue: {name}": "قائمة الانتظار: {name}",
+  "Show all downloads": "عرض كل التنزيلات",
+  "Edit": "تحرير",
+  "Show downloads": "عرض التنزيلات",
+  "No queues yet": "لا توجد قوائم انتظار بعد",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "قائمة الانتظار هي مجموعة تنزيلات لها حدّها وترتيبها وساعاتها الخاصة. أنشئ واحدة للملفات الكبيرة التي يجب أن تنتظر الليل، أو لمقاطع الفيديو التي يجب تنزيلها واحدًا تلو الآخر.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "لنقل تنزيل إلى هنا، انقر عليه بزر الفأرة الأيمن في قائمة التنزيلات، وافتح قائمة الانتظار واختر واحدة.",
+  "This is the limit for the whole app, all queues together.": "هذا هو الحد للتطبيق كله، لجميع قوائم الانتظار معًا."
 }

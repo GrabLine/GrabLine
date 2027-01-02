@@ -12,6 +12,7 @@ import contextlib
 import logging
 import os
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -22,6 +23,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from app import __version__
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +43,39 @@ DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
+
+#: What GrabLine really is. Some sites (SourceForge, W3C) challenge anything
+#: that claims to be a browser but let a download tool in when it says so, so a
+#: refused request is asked once more under the app's own name.
+#: It names the system too: "latest version" links pick the file by it.
+_SYSTEM = {"win32": "Windows NT 10.0; Win64; x64", "darwin": "Macintosh; Mac OS X"}
+OWN_USER_AGENT = (
+    f"GrabLine/{__version__} ({_SYSTEM.get(sys.platform, 'X11; Linux x86_64')}; "
+    "+https://grabline.github.io)"
+)
+
+
+def is_own_user_agent(headers: Mapping[str, str]) -> bool:
+    """Whether these headers name GrabLine itself (any version of it)."""
+    return any(k.lower() == "user-agent" and v.startswith("GrabLine/") for k, v in headers.items())
+
+
+#: Servers whose rules ask programs to say who they are and to keep to a few
+#: connections. Wikimedia answers anything else with HTTP 429 for ten minutes.
+_ASKS_FOR_NAMES = (".wikimedia.org", ".wikipedia.org")
+POLITE_CONNECTIONS = 2
+
+
+def asks_for_names(url: str) -> bool:
+    return f".{host_of(url)}".endswith(_ASKS_FOR_NAMES)
+
+
+def named_headers(url: str, headers: Mapping[str, str] | None) -> dict[str, str]:
+    """``headers``, under GrabLine's own name where the server asks for it."""
+    if not asks_for_names(url):
+        return dict(headers or {})
+    kept = {k: v for k, v in (headers or {}).items() if k.lower() not in ("user-agent", "referer")}
+    return {**kept, "User-Agent": OWN_USER_AGENT}
 
 
 #: How many bytes one socket read lifts into Python. httpcore's own default is
@@ -440,6 +476,25 @@ def build_client(
 
 #: Interface-name fragments that strongly suggest a VPN / tunnel is up.
 _VPN_HINTS = ("tun", "tap", "wg", "ppp", "utun", "ipsec", "nordlynx", "proton", "mullvad", "wintun")
+
+
+def content_encoding(headers: Mapping[str, str], name_or_url: str) -> str | None:
+    """How the server packed the body for the wire, or None for the plain file.
+
+    A ``.tar.gz`` labelled ``Content-Encoding: gzip`` is the file itself, not a
+    packed copy of it: unpacking would save a ``.tar`` under the wrong name.
+    """
+    encoding = (headers.get("content-encoding") or "").strip().lower()
+    if encoding in ("", "identity"):
+        return None
+    mime = (headers.get("content-type") or "").split(";")[0].strip().lower()
+    path = urlsplit(name_or_url).path.lower()
+    if encoding in ("gzip", "x-gzip") and (
+        path.endswith((".gz", ".tgz", ".svgz"))
+        or mime in ("application/gzip", "application/x-gzip", "application/x-tgz")
+    ):
+        return None
+    return encoding
 
 
 def active_vpn_interfaces() -> list[str]:

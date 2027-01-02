@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QDateTime, QEvent, QLocale, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QDateTime, QEvent, QLocale, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 
 from app.core.i18n import N_, t
 from app.remote.phonejobs import PhoneJob, PhoneSnapshot, neutralise
-from app.ui import components, design, motion, theme
+from app.ui import components, density, design, motion, theme
 from app.ui.format import human_bytes, plain_tooltip
 from app.ui.link_dialog import LinkDialog
 from app.ui.phone_page import PairingDialog
@@ -571,7 +571,8 @@ class DevicesPage(QWidget):
                 detail, online = self._row_state(entry)
                 item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{entry.name}, {detail}")
                 row = self._device_row(entry.name, detail, online)
-                item.setSizeHint(row.sizeHint())
+                # The stylesheet keeps a border and a margin around the row.
+                item.setSizeHint(row.sizeHint() + QSize(0, 6))
                 widget.addItem(item)
                 widget.setItemWidget(item, row)
                 if entry.key == self._sel:
@@ -630,6 +631,7 @@ class DevicesPage(QWidget):
         sub = _elided(detail, "ok" if online else "muted", size=design.FONT["small"])
         lay.addWidget(title)
         lay.addWidget(sub)
+        density.fit(holder)
         return holder
 
     def _on_selection_changed(self, widget: QListWidget) -> None:
@@ -729,11 +731,10 @@ class DevicesPage(QWidget):
         both = entry.device is not None and entry.link is not None
         self.merged_note.setVisible(both)
         if both:
-            self.merged_note.setText(
-                t("This PC is linked both ways, so it is shown once.")
-                + " "
-                + t("Also linked as {name}", name=entry.link.name)
-            )
+            note = t("This PC is linked both ways, so it is shown once.")
+            if entry.link.name != entry.name:
+                note += " " + t("Also linked as {name}", name=entry.link.name)
+            self.merged_note.setText(note)
 
     def _render_device(self, entry: _Entry, device: Any) -> None:
         pc = entry.group == "pc"
@@ -1364,7 +1365,7 @@ class DevicesPage(QWidget):
     def retint(self) -> None:
         """The theme changed: redraw the rows and icons in the new colors."""
         self._row_sigs = {}
-        self._render_right()
+        self.refresh()
 
     # -------------------------------------------------------------- pairing
 

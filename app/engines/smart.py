@@ -133,6 +133,18 @@ QUALITY_TIERS = (2160, 1440, 1080, 720, 480, 360)
 #: Substring -> user-facing message for the yt-dlp error zoo (F1.8 groundwork).
 _FRIENDLY_ERRORS: tuple[tuple[str, str], ...] = (
     (
+        "only works when logged-in",
+        N_("The site wants you to sign in. Sign in with your browser, then try again."),
+    ),
+    (
+        "account authentication is required",
+        N_("The site wants you to sign in. Sign in with your browser, then try again."),
+    ),
+    (
+        "use --cookies",
+        N_("The site wants you to sign in. Sign in with your browser, then try again."),
+    ),
+    (
         "This video is private",
         N_("This video is private. Its owner restricted access."),
     ),
@@ -246,6 +258,10 @@ _AUTH_WALL_MARKERS = (
     "login required",
     "private video",
     "sign in to",
+    # Vimeo, Reddit and others word it as advice about yt-dlp's own options.
+    "only works when logged-in",
+    "account authentication is required",
+    "use --cookies",
 )
 
 #: yt-dlp failures a JS runtime (+ EJS solver) cures: YouTube's n challenge was
@@ -459,8 +475,11 @@ def friendly_error(message: str) -> str:
     for marker, friendly in _FRIENDLY_ERRORS:
         if marker.lower() in normalized:
             return t(friendly)
-    first_line = message.strip().splitlines()[0] if message.strip() else t("download failed")
-    return first_line.removeprefix("ERROR:").strip()
+    # yt-dlp adds colour codes and a carriage return of its own, and asks for
+    # reports that belong to its developers, not to the person downloading.
+    plain = re.sub(r"\x1b\[[0-9;]*[mK]", "", message).strip().removeprefix("ERROR:").strip()
+    plain = re.split(r"; please report this issue on|\s*See\s+https://github\.com/yt-dlp", plain)[0]
+    return plain.splitlines()[0].strip() if plain.strip() else t("download failed")
 
 
 @dataclass(frozen=True)
@@ -638,21 +657,30 @@ def _snap_to_tier(height: int) -> int | None:
 def curate_formats(info: dict[str, Any]) -> tuple[QualityOption, ...]:
     """Boil the raw format list down to the curated picker (F0.3)."""
     formats: list[dict[str, Any]] = info.get("formats") or []
+    if not formats and info.get("url"):
+        formats = [info]  # the page led straight to one file
     video_formats = [
         f
         for f in formats
         if f.get("vcodec") not in (None, "none", "images")
         or (
+            # Plain file links (Imgur, Kick clips, BitChute) say neither codec
+            # nor height; the file type is all there is to go by.
             f.get("vcodec") is None
-            and f.get("height")
             and f.get("ext")
-            in ("mp4", "webm", "mkv", "mov", "flv", "ts", "m4v", "avi", "3gp", "ogv")
+            in ("mp4", "webm", "mkv", "mov", "flv", "ts", "m4v", "avi", "3gp", "ogv", "mpg")
         )
     ]
     audio_formats = [
         f
         for f in formats
-        if f.get("acodec") not in (None, "none")
+        if (
+            f.get("acodec") not in (None, "none")
+            or (
+                f.get("acodec") is None
+                and f.get("ext") in ("mp3", "m4a", "ogg", "opus", "flac", "wav", "aac")
+            )
+        )
         and f.get("vcodec") in (None, "none")
         and f not in video_formats
     ]
@@ -1771,9 +1799,6 @@ class SmartDownload:
             # connection count would. YouTube gets a higher budget - its CDNs
             # tolerate it and the fragments are tiny.
             "concurrent_fragment_downloads": (16 if needs_js_runtime(self.job.url) else 8),
-            # Larger HTTP chunks also help progressive (non-fragment) URLs
-            # start transferring sooner and keep the socket busy.
-            "http_chunk_size": 10 * 1024 * 1024,
         }
         _apply_network_guards(ydl_opts, self.proxy, insecure=self.insecure)
         if self.ffmpeg_path:

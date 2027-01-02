@@ -350,7 +350,6 @@
   "Limit speed": "رفتار محدود کریں",
   "Limit speed…": "رفتار محدود کریں…",
   "Links on this page": "اس صفحے پر لنکس",
-  "List density:": "فہرست کی کثافت:",
   "Listen port:": "پورٹ سنیں:",
   "Listing remote folder …": "فہرست کا ریموٹ فولڈر …",
   "Load file…": "فائل لوڈ کریں…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "خفیہ کردہ ساتھیوں کو ترجیح دیں",
   "Prefer highest quality over a fast start": "تیز آغاز کے بجائے اعلیٰ ترین کوالٹی کو ترجیح دیں",
   "Preselect playlist entries:": "پلے لسٹ کے اندراجات پہلے سے منتخب کریں:",
-  "Press New queue to group downloads and limit how many run at once.": "ڈاؤن لوڈز کو گروپ کرنے اور بیک وقت چلنے والوں کی تعداد محدود کرنے کے لیے 'نئی قطار' دبائیں۔",
   "Preview archive…": "محفوظہ کا پیش منظر…",
   "Previous page": "پچھلا صفحہ",
   "Priority": "ترجیح",
@@ -1083,5 +1081,14 @@
   "Active downloads": "فعال ڈاؤن لوڈز",
   "Speed, last 30 seconds": "رفتار، آخری 30 سیکنڈ",
   "This torrent is already in your downloads.": "یہ ٹورنٹ پہلے سے آپ کے ڈاؤن لوڈز میں ہے۔",
-  "The download folder is not available. Connect the drive, or choose another folder.": "ڈاؤن لوڈ فولڈر دستیاب نہیں ہے۔ ڈرائیو جوڑیں یا کوئی دوسرا فولڈر منتخب کریں۔"
+  "The download folder is not available. Connect the drive, or choose another folder.": "ڈاؤن لوڈ فولڈر دستیاب نہیں ہے۔ ڈرائیو جوڑیں یا کوئی دوسرا فولڈر منتخب کریں۔",
+  "App size:": "ایپ کا سائز:",
+  "Queue: {name}": "قطار: {name}",
+  "Show all downloads": "تمام ڈاؤن لوڈز دکھائیں",
+  "Edit": "ترمیم کریں",
+  "Show downloads": "ڈاؤن لوڈز دکھائیں",
+  "No queues yet": "ابھی کوئی قطار نہیں",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "قطار ڈاؤن لوڈز کا ایک گروپ ہے جس کی اپنی حد، ترتیب اور اوقات ہوتے ہیں۔ ان بڑی فائلوں کے لیے ایک بنائیں جنہیں رات تک انتظار کرنا ہے، یا ان ویڈیوز کے لیے جو ایک ایک کر کے ڈاؤن لوڈ ہونی چاہئیں۔",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "کسی ڈاؤن لوڈ کو یہاں لانے کے لیے، ڈاؤن لوڈز کی فہرست میں اس پر دایاں کلک کریں، قطار کھولیں اور ایک چنیں۔",
+  "This is the limit for the whole app, all queues together.": "یہ پوری ایپ کی حد ہے، تمام قطاریں ملا کر۔"
 }

@@ -71,16 +71,16 @@ LIGHT = Palette(
     sidebar="#eaeef4",
     toolbar="#f7f9fc",
     row_alt="#f8fafc",
-    row_hover="#eef3fb",
-    row_sel="#e4edfd",
+    row_hover="#d6e0f0",
+    row_sel="#bfd5fb",
     border="#dbe0ea",
     border2="#edf0f6",
     text="#161b24",
     text2="#4b5563",
-    text3="#5f6a7b",
+    text3="#566172",
     accent="#2563eb",
     accent_h="#1d4ed8",
-    accent_dim="rgba(37,99,235,0.12)",
+    accent_dim="rgba(37,99,235,0.20)",
     accent_text="#1d4ed8",
     accent_on="#ffffff",
     st_downloading="#2563eb",
@@ -107,16 +107,16 @@ DARK = Palette(
     sidebar="#0c1018",
     toolbar="#0f1520",
     row_alt="#0e131b",
-    row_hover="#172033",
-    row_sel="#14284f",
+    row_hover="#26324a",
+    row_sel="#1a3669",
     border="#1e2736",
     border2="#161e2b",
     text="#e8eef8",
     text2="#a4b0c4",
-    text3="#7f8ba0",
+    text3="#8b97ac",
     accent="#2563eb",
     accent_h="#1d4ed8",
-    accent_dim="rgba(37,99,235,0.18)",
+    accent_dim="rgba(37,99,235,0.30)",
     accent_text="#86aaff",
     accent_on="#ffffff",
     st_downloading="#2563eb",
@@ -140,6 +140,31 @@ DARK = Palette(
 RADIUS = {"sm": 4, "md": 6, "lg": 8, "pill": 999}
 #: Font point sizes. Body ~13px at 96dpi; Qt uses points, so keep modest.
 FONT = {"caption": 9, "small": 9, "body": 10, "h2": 11, "h1": 13, "display": 16}
+#: The same sizes when the app is set to Compact.
+_COMPACT_PT = {9: 8.5, 10: 9, 11: 10, 13: 11.5, 16: 14}
+
+_compact = False
+
+
+def set_compact(compact: bool) -> None:
+    """The app size (Settings, Appearance). Takes effect with the next
+    ``theme.apply_theme``."""
+    global _compact
+    _compact = compact
+
+
+def is_compact() -> bool:
+    return _compact
+
+
+def dp(roomy: int, compact: int) -> int:
+    """A fixed size in pixels: the comfortable one or the compact one."""
+    return compact if _compact else roomy
+
+
+def pt(size: int) -> float:
+    """A font size from ``FONT`` as shown in the current app size."""
+    return _COMPACT_PT.get(size, size) if _compact else size
 
 
 SANS_FAMILY = "IBM Plex Sans"
@@ -210,7 +235,7 @@ def with_accent(palette: Palette, accent: str) -> Palette:
 
     base = QColor(accent)
     hover = base.lighter(125) if palette.dark else base.darker(120)
-    dim = f"rgba({base.red()},{base.green()},{base.blue()},{0.18 if palette.dark else 0.12})"
+    dim = f"rgba({base.red()},{base.green()},{base.blue()},{0.30 if palette.dark else 0.20})"
     return replace(
         palette,
         accent=base.name(),
@@ -279,8 +304,10 @@ def stylesheet(p: Palette) -> str:
     # The global font-size above beats setFont(), so a label that asks for its
     # own size carries it as a property and gets a rule of its own.
     sizes = " ".join(
-        f'QLabel[pt="{pt}"] {{ font-size: {pt}pt; }}' for pt in sorted(set(FONT.values()))
+        f'QLabel[pt="{size}"] {{ font-size: {pt(size)}pt; }}' for size in sorted(set(FONT.values()))
     )
+    # Space inside controls, top and bottom.
+    button, tab = dp(5, 2), dp(6, 3)
     return f"""
     * {{
         outline: none;
@@ -288,7 +315,7 @@ def stylesheet(p: Palette) -> str:
     QWidget {{
         background: {p.bg};
         color: {p.text};
-        font-size: {FONT["body"]}pt;
+        font-size: {pt(FONT["body"])}pt;
         selection-background-color: {p.accent};
         selection-color: {p.accent_on};
     }}
@@ -306,7 +333,7 @@ def stylesheet(p: Palette) -> str:
         color: {p.text};
         border: 1px solid {p.border};
         border-radius: {RADIUS["md"]}px;
-        padding: 5px 12px;
+        padding: {button}px {dp(12, 9)}px;
     }}
     QPushButton:hover {{ background: {p.row_hover}; border-color: {p.accent}; }}
     QPushButton:pressed {{ background: {p.row_sel}; }}
@@ -323,14 +350,14 @@ def stylesheet(p: Palette) -> str:
     }}
     QPushButton[accent="true"]:hover {{ background: {p.accent_h}; }}
     QPushButton[flat="true"] {{
-        background: transparent; border: none; color: {p.text2}; padding: 5px 9px;
+        background: transparent; border: none; color: {p.text2}; padding: {button}px {dp(9, 6)}px;
     }}
     QPushButton[flat="true"]:hover {{ background: {p.row_hover}; color: {p.text}; }}
     /* flat disclosure buttons (the Phone page's Advanced toggle): no native
        frame, a hover wash like flat push buttons, and a visible focus ring */
     QToolButton {{
         background: transparent; border: 1px solid transparent; color: {p.text2};
-        border-radius: {RADIUS["md"]}px; padding: 3px 8px;
+        border-radius: {RADIUS["md"]}px; padding: {dp(3, 1)}px {dp(8, 6)}px;
     }}
     QToolButton:hover {{ background: {p.row_hover}; color: {p.text}; }}
     QToolButton:focus {{ border: 1px solid {p.accent}; }}
@@ -339,7 +366,7 @@ def stylesheet(p: Palette) -> str:
     /* the detail drawer's tab strip + its in-tab action buttons */
     QPushButton[role="tab"] {{
         background: transparent; border: none; border-bottom: 2px solid transparent;
-        color: {p.text3}; padding: 6px 8px; font-weight: 600;
+        color: {p.text3}; padding: {tab}px {dp(8, 6)}px; font-weight: 600;
     }}
     QPushButton[role="tab"]:hover {{ color: {p.text}; }}
     QPushButton[role="tab"]:checked {{
@@ -353,7 +380,7 @@ def stylesheet(p: Palette) -> str:
         color: {p.text};
         border: 1px solid {p.border};
         border-radius: {RADIUS["md"]}px;
-        padding: 4px 8px;
+        padding: {dp(4, 1)}px {dp(8, 6)}px;
         selection-background-color: {p.accent};
         selection-color: {p.accent_on};
     }}
@@ -365,7 +392,7 @@ def stylesheet(p: Palette) -> str:
        QLineEdit frame and padding above, double-padding the value and clipping
        it in narrow fields (the Phone page's port). */
     QAbstractSpinBox QLineEdit {{
-        background: transparent; border: none; padding: 0 0 0 4px; margin: 0;
+        background: transparent; border: none; padding: 0 0 0 {dp(8, 6)}px; margin: 0;
         border-radius: 0;
     }}
     QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {p.text3}; }}
@@ -401,7 +428,7 @@ def stylesheet(p: Palette) -> str:
     }}
 
     /* --- checkboxes / radios --- */
-    QCheckBox, QRadioButton {{ spacing: 8px; color: {p.text}; }}
+    QCheckBox, QRadioButton {{ background: transparent; spacing: {dp(8, 6)}px; color: {p.text}; }}
     QCheckBox:indicator, QRadioButton:indicator {{
         width: 15px; height: 15px;
         border: 1px solid {p.text3}; background: {p.surface};
@@ -431,7 +458,7 @@ def stylesheet(p: Palette) -> str:
     QTabWidget:pane {{ border: 1px solid {p.border}; border-radius: {RADIUS["md"]}px; top: -1px; }}
     QTabBar:tab {{
         background: transparent; color: {p.text2};
-        padding: 7px 14px; border: none; margin-right: 2px;
+        padding: {dp(7, 4)}px {dp(14, 10)}px; border: none; margin-right: 2px;
     }}
     QTabBar:tab:hover {{ color: {p.text}; }}
     QTabBar:tab:selected {{
@@ -448,7 +475,7 @@ def stylesheet(p: Palette) -> str:
         outline: none;
     }}
     QTableWidget:item, QTreeWidget:item, QListWidget:item {{
-        padding: 3px 4px; border: none;
+        padding: {dp(3, 1)}px 4px; border: none;
     }}
     /* The downloads table is the content plane, not a floating card: no
        border of its own (the filter bar above and sidebar beside it already
@@ -465,16 +492,25 @@ def stylesheet(p: Palette) -> str:
     QTableView:item:selected, QTreeView:item:selected, QListView:item:selected {{
         background: {p.row_sel}; color: {p.text};
     }}
+    QTableView:item:selected:hover, QTreeView:item:selected:hover,
+    QListView:item:selected:hover {{
+        background: {p.row_sel};
+    }}
     QHeaderView:section {{
         background: {p.surface2};
         color: {p.text3};
         border: none;
         border-bottom: 1px solid {p.border};
-        padding: 6px 10px;
-        font-size: {FONT["small"]}pt;
+        padding: {dp(6, 3)}px {dp(10, 7)}px;
+        font-size: {pt(FONT["small"])}pt;
     }}
 
     /* --- scrollbars --- */
+    /* The strip a scrollbar sits in is a widget of its own; unpainted, it
+       shows the list or panel it belongs to instead of the page color. */
+    QWidget#qt_scrollarea_vcontainer, QWidget#qt_scrollarea_hcontainer {{
+        background: transparent;
+    }}
     QScrollBar:vertical {{ background: transparent; width: 9px; margin: 2px; }}
     QScrollBar:horizontal {{ background: transparent; height: 9px; margin: 2px; }}
     QScrollBar:handle:vertical, QScrollBar:handle:horizontal {{
@@ -486,13 +522,13 @@ def stylesheet(p: Palette) -> str:
 
     /* --- menus --- */
     QMenuBar {{ background: {p.toolbar}; color: {p.text}; }}
-    QMenuBar:item {{ background: transparent; padding: 5px 10px; }}
+    QMenuBar:item {{ background: transparent; padding: {button}px 10px; }}
     QMenuBar:item:selected {{ background: {p.row_hover}; border-radius: {RADIUS["sm"]}px; }}
     QMenu {{
         background: {p.surface}; color: {p.text};
         border: 1px solid {p.border}; border-radius: {RADIUS["md"]}px; padding: 4px;
     }}
-    QMenu:item {{ padding: 6px 22px 6px 12px; border-radius: {RADIUS["sm"]}px; }}
+    QMenu:item {{ padding: {dp(6, 3)}px 22px {dp(6, 3)}px 12px; border-radius: {RADIUS["sm"]}px; }}
     QMenu:item:selected {{ background: {p.accent_dim}; color: {p.text}; }}
     QMenu:item:disabled {{ color: {p.text3}; }}
     QMenu:separator {{ height: 1px; background: {p.border2}; margin: 4px 8px; }}
@@ -507,7 +543,7 @@ def stylesheet(p: Palette) -> str:
     /* --- group boxes --- */
     QGroupBox {{
         border: 1px solid {p.border}; border-radius: {RADIUS["md"]}px;
-        margin-top: 10px; padding: 10px 12px 8px;
+        margin-top: 10px; padding: {dp(10, 6)}px {dp(12, 8)}px {dp(8, 5)}px;
     }}
     QGroupBox:title {{
         subcontrol-origin: margin; left: 10px; padding: 0 4px;
@@ -517,6 +553,7 @@ def stylesheet(p: Palette) -> str:
     QDialog, QMainWindow {{ background: {p.bg}; }}
     QStatusBar {{ background: {p.toolbar}; color: {p.text2}; }}
     QStatusBar:item {{ border: none; }}
+    QSizeGrip {{ background: transparent; }}
     QLabel {{ background: transparent; }}
 
     /* --- app chrome (object names so a theme swap re-applies them) --- */
@@ -534,18 +571,24 @@ def stylesheet(p: Palette) -> str:
     QFrame#SettingsFooter {{ background: transparent; border-top: 1px solid {p.border}; }}
     QFrame#DevicesNav {{ background: {p.surface2}; border-right: 1px solid {p.border}; }}
     QListWidget#DevicesList {{ border: none; background: transparent; }}
-    QListWidget#DevicesList:item {{ border-radius: {RADIUS["md"]}px; margin: 1px 0; }}
-    QListWidget#DevicesList:item:selected {{ background: {p.accent_dim}; }}
-    QListWidget#DevicesList:item:hover {{ background: {p.row_hover}; }}
-    QListWidget#DevicesList:focus {{
-        border: 1px solid {p.accent}; border-radius: {RADIUS["md"]}px;
+    QListWidget#DevicesList:item {{
+        border: 1px solid transparent; border-radius: {RADIUS["md"]}px; margin: 1px 0;
     }}
+    QListWidget#DevicesList:item:hover {{ background: {p.row_hover}; }}
+    QListWidget#DevicesList:item:selected, QListWidget#DevicesList:item:selected:hover {{
+        background: {p.accent_dim};
+    }}
+    /* The keyboard focus is one device, never the list around it. */
+    QListWidget#DevicesList:item:focus {{ border: 1px solid {p.accent}; }}
     QListWidget#SettingsList {{ border: none; background: transparent; }}
     QListWidget#SettingsList:item {{
-        padding: 8px 10px; border-radius: {RADIUS["sm"]}px; color: {p.text2}; margin: 1px 0;
+        padding: {dp(8, 4)}px 10px; border-radius: {RADIUS["sm"]}px;
+        color: {p.text2}; margin: 1px 0;
     }}
-    QListWidget#SettingsList:item:selected {{ background: {p.accent_dim}; color: {p.accent_text}; }}
-    QListWidget#SettingsList:item:hover {{ background: {p.row_hover}; }}
+    QListWidget#SettingsList:item:hover {{ background: {p.row_hover}; color: {p.text}; }}
+    QListWidget#SettingsList:item:selected, QListWidget#SettingsList:item:selected:hover {{
+        background: {p.accent_dim}; color: {p.accent_text};
+    }}
     QLabel#AppLogo {{ background: {p.accent}; border-radius: {RADIUS["md"]}px; }}
 
     /* --- cards + semantic labels (property selectors, re-apply on theme swap) --- */
@@ -560,11 +603,11 @@ def stylesheet(p: Palette) -> str:
     }}
     QLabel#QueueBadge {{
         background: transparent; color: {p.accent_text};
-        font-size: {FONT["h1"]}pt; font-weight: 700;
+        font-size: {pt(FONT["h1"])}pt; font-weight: 700;
     }}
     QLabel#VpnBanner {{
         color: {p.text2}; background: {p.surface2}; border: 1px solid {p.border};
-        border-radius: {RADIUS["md"]}px; padding: 8px 12px;
+        border-radius: {RADIUS["md"]}px; padding: {dp(8, 5)}px 12px;
     }}
     QLabel[role="caption"] {{ color: {p.text2}; font-weight: 600; }}
     QLabel[role="muted"] {{ color: {p.text3}; }}

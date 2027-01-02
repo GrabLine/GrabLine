@@ -698,6 +698,12 @@ def _sftp_client(
         connect["passphrase"] = secret or None
     else:
         connect["password"] = secret or None
+    if secret or (account is not None and account.key_file):
+        # Use the login that was given and nothing else. paramiko otherwise
+        # offers every key on this PC first, and servers that count that as a
+        # failed try hang up before the password is asked for.
+        connect["look_for_keys"] = False
+        connect["allow_agent"] = False
     if proxy:
         connect["sock"] = proxysocket.open_connection(proxy, parts.hostname or "", port, timeout=30)
     try:

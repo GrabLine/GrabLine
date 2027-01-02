@@ -11,6 +11,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QGuiApplication, QRegion
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -19,10 +20,15 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.i18n import t
-from app.ui import design, theme
+from app.ui import density, design, theme
 from app.ui.icons import svg_icon
+from app.ui.winframe import SnapFrame
 
-_BAR_HEIGHT = 38
+
+def _bar_height() -> int:
+    return design.dp(38, 32)
+
+
 # The edges are a thin sliver so a scrollbar sitting at the window's right or
 # bottom edge stays grabbable; the corners are a fat square so diagonal resize
 # is still easy to hit.
@@ -37,7 +43,6 @@ class _CaptionButton(QPushButton):
         super().__init__()
         self._icon_name = icon_name
         self._danger = danger
-        self.setFixedSize(40, _BAR_HEIGHT - 8)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -49,6 +54,7 @@ class _CaptionButton(QPushButton):
 
     def retint(self) -> None:
         p = theme.current()
+        self.setFixedSize(40, _bar_height() - 8)
         self.setIcon(svg_icon(self._icon_name, p.text2))
         hover = p.warn if self._danger else p.row_hover
         hover_fg = "#ffffff" if self._danger else p.text
@@ -66,8 +72,12 @@ class TitleBar(QFrame):
     def __init__(self, window: QWidget, *, dialog: bool = False) -> None:
         super().__init__()
         self._window = window
+        #: Windows manages maximizing and snapping itself (see winframe), so
+        #: ``isMaximized`` can be trusted and none of the workarounds apply.
+        self.snap: SnapFrame | None = None
+        self._pressed_at: QPoint | None = None
         self.setObjectName("TitleBar")
-        self.setFixedHeight(_BAR_HEIGHT)
+        self.setFixedHeight(_bar_height())
         # Qt6 + FramelessWindowHint on Windows can leave isMaximized() false
         # after a successful visual maximize. Without our own flag, the first
         # Restore click takes the Maximize branch again and the user has to
@@ -104,6 +114,7 @@ class TitleBar(QFrame):
         window.installEventFilter(self)
 
     def retint(self) -> None:
+        self.setFixedHeight(_bar_height())
         for btn in self._buttons:
             btn.retint()
 
@@ -124,6 +135,8 @@ class TitleBar(QFrame):
 
     def fills_screen(self) -> bool:
         """True while the caption chrome considers the window maximized."""
+        if self.snap is not None:
+            return self._window.isMaximized()
         return self._filled_screen or self._window.isMaximized()
 
     def _geometry_fills_screen(self) -> bool:
@@ -162,6 +175,9 @@ class TitleBar(QFrame):
 
     def _maximize_window(self) -> None:
         win = self._window
+        if self.snap is not None:
+            win.showMaximized()
+            return
         self._restore_geometry = QRect(win.geometry())
         self._filled_screen = True
         win.showMaximized()
@@ -183,6 +199,9 @@ class TitleBar(QFrame):
 
     def _restore_window(self) -> None:
         win = self._window
+        if self.snap is not None:
+            win.showNormal()
+            return
         geo = self._restore_geometry
         self._filled_screen = False
         if win.isMaximized():
@@ -212,13 +231,33 @@ class TitleBar(QFrame):
     def mousePressEvent(self, event: object) -> None:
         ev = event
         if ev.button() == Qt.MouseButton.LeftButton:  # type: ignore[attr-defined]
+            if self.snap is not None and self._window.isMaximized():
+                # Not before the pointer moves, or the drag would swallow the
+                # second click of a double-click.
+                self._pressed_at = ev.position().toPoint()  # type: ignore[attr-defined]
+                return
             handle = self._window.windowHandle()
             if handle is not None:
                 handle.startSystemMove()
                 return
         super().mousePressEvent(ev)  # type: ignore[arg-type]
 
+    def mouseMoveEvent(self, event: object) -> None:
+        start = self._pressed_at
+        if not event.buttons() & Qt.MouseButton.LeftButton:  # type: ignore[attr-defined]
+            start = self._pressed_at = None
+        if start is not None and self.snap is not None:
+            moved = event.position().toPoint() - start  # type: ignore[attr-defined]
+            if moved.manhattanLength() >= QApplication.startDragDistance():
+                self._pressed_at = None
+                self.snap.drag()
+
+    def mouseReleaseEvent(self, event: object) -> None:
+        self._pressed_at = None
+        super().mouseReleaseEvent(event)  # type: ignore[arg-type]
+
     def mouseDoubleClickEvent(self, event: object) -> None:
+        self._pressed_at = None
         if self._max_btn is not None:
             self._toggle_maximized()
         super().mouseDoubleClickEvent(event)  # type: ignore[arg-type]
@@ -347,5 +386,10 @@ class Dialog(QDialog):
     Dialogs used to be wrapped in the same frameless custom bar as the main
     window, but the native bar is cleaner, already carries the app icon and
     the standard window controls, and is properly movable everywhere. Only the
-    main window keeps custom chrome now. Subclasses need no change - this is a
-    thin alias so the ``chrome.Dialog`` base can stay in place."""
+    main window keeps custom chrome now. Subclasses need no change: all this
+    base adds is the app size (Settings, Appearance)."""
+
+    def setVisible(self, visible: bool) -> None:
+        if visible:
+            density.fit(self)
+        super().setVisible(visible)

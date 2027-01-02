@@ -225,7 +225,7 @@ def test_unreachable_host_is_friendly():
     resolution = Resolver(FakeSmart(match=False)).resolve("http://127.0.0.1:1/nothing")
     assert resolution.kind is None
     assert resolution.message is not None
-    assert "No downloadable media" in resolution.message
+    assert "Try again" in resolution.message
 
 
 @pytest.mark.parametrize("url", ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"])

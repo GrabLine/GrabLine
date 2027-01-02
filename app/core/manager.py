@@ -900,7 +900,7 @@ class DownloadManager:
         """Duplicate detection at add time: the first job (any status) already
         pointing at this exact URL, or None. Indexed lookup, so a long download
         history doesn't turn every add into a full-table scan."""
-        if cloudlinks.is_google_drive_file(url):
+        if cloudlinks.is_known_share(url):
             url = cloudlinks.direct_download_url(url) or url
         return self.db.first_job_for_url(url)
 
@@ -1035,7 +1035,7 @@ class DownloadManager:
         the category/default rules); ``insecure`` accepts an invalid HTTPS
         certificate for this download only, leaving the global setting alone."""
         original_url = url
-        if cloudlinks.is_google_drive_file(url):
+        if cloudlinks.is_known_share(url):
             url = cloudlinks.direct_download_url(url) or url
         # Browser credentials belong to the share URL, even when a provider
         # transform sends the file request to a separate content host.
@@ -1043,6 +1043,10 @@ class DownloadManager:
             headers = net.scoped_headers(headers, url, original_url)
         name = naming.sanitize_filename(filename) if filename else naming.filename_from_url(url)
         name = naming.apply_rename_rules(name, self.settings.rename_rules)
+        if probe is not None and probe.user_agent:
+            replaced = ("user-agent", "referer")
+            headers = {k: v for k, v in (headers or {}).items() if k.lower() not in replaced}
+            headers["User-Agent"] = probe.user_agent
         options: dict[str, Any] = {"http_headers": dict(headers)} if headers else {}
         if mirrors:
             options["mirrors"] = [m for m in mirrors if m and m != url]
@@ -1133,7 +1137,7 @@ class DownloadManager:
         download time. ``headers`` are the browser handoff's Referer/Cookie/
         User-Agent, forwarded to yt-dlp so a gated video downloads."""
         extension = option.audio_format if option.kind == "audio" else "mp4"
-        base = naming.sanitize_filename(title)
+        base = naming.without_media_extension(naming.sanitize_filename(title))
         filename = naming.apply_rename_rules(f"{base}.{extension}", self.settings.rename_rules)
         from app.engines.smart import needs_js_runtime
 
