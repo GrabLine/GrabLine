@@ -1,20 +1,21 @@
 """The embedded Queue Manager page.
 
-A header with 'New queue', then one card per queue - numbered badge, name, the
-settings it runs under, and, live, what it is actually doing: how many
+A header with 'New queue', then one card per queue: its place in the running
+order, name, the settings it runs under, and, live, what it is doing: how many
 downloads are running, how many are waiting, a progress bar across the queue's
 unfinished work, and the names of the jobs in flight. The default queue (the
 downloads that belong to no named queue) gets a card too, so every download in
 the app is accounted for somewhere on this page.
 
-Each card carries the controls you reach for most - pause/resume the whole
-queue, move it up or down the running order - with the full settings in an
-inline editor that drops open underneath. Wraps the real queue backend: every
+Each card carries the controls you reach for most (add a link to the queue,
+show its downloads, pause or resume it, move it in the running order) with the
+settings in an inline editor that Edit opens underneath. Wraps the real queue backend: every
 button here is a DownloadManager call, and the scheduler is what enforces it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QProgressBar,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -40,12 +42,17 @@ from PySide6.QtWidgets import (
 from app.core.i18n import N_, t
 from app.core.manager import DownloadManager, QueueStats
 from app.core.models import Queue
-from app.ui import components, design
+from app.ui import components, density, design
 from app.ui.format import human_bytes
 
 #: How often the live figures refresh. Only ticks while the page is on screen,
 #: and reads the manager's cached snapshot, so it costs nothing when idle.
 _LIVE_MS = 1000
+
+#: ``_editing`` while the default queue's settings are open; real ids start at 1.
+_DEFAULT = 0
+#: A three-option field does not need the width of the page.
+_FIELD_WIDTH = 320
 
 _CATEGORIES = (
     "",
@@ -124,9 +131,20 @@ def _would_cycle(queues: dict[int, Queue], queue_id: int, depends_on: int | None
 
 
 class QueueView(QWidget):
-    def __init__(self, manager: DownloadManager, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        manager: DownloadManager,
+        parent: QWidget | None = None,
+        *,
+        on_show: Callable[[int | None], None] | None = None,
+        on_add: Callable[[int | None], None] | None = None,
+    ) -> None:
+        """``on_show`` opens the downloads list on one queue, ``on_add`` asks
+        for a link to put in one; both take the queue id (None: the default)."""
         super().__init__(parent)
         self.manager = manager
+        self._on_show = on_show
+        self._on_add = on_add
         self._editing: int | None = None
         #: queue id (None = default queue) -> the widgets the live tick writes
         #: into. Updating these in place rather than rebuilding the page keeps
@@ -149,9 +167,9 @@ class QueueView(QWidget):
         )
         hl.addWidget(title)
         hl.addStretch(1)
-        new_btn = components.IconButton("add", t("New queue"))
-        new_btn.clicked.connect(self._new_queue)
-        hl.addWidget(new_btn)
+        self.new_button = components.accent_button(t("New queue"))
+        self.new_button.clicked.connect(self._new_queue)
+        hl.addWidget(self.new_button)
         root.addWidget(header)
 
         scroll = QScrollArea()
@@ -165,6 +183,7 @@ class QueueView(QWidget):
         self._body.setContentsMargins(16, 16, 16, 16)
         self._body.setSpacing(8)
         scroll.setWidget(self._body_holder)
+        self._scroll = scroll
         root.addWidget(scroll, 1)
 
     def showEvent(self, event: object) -> None:
@@ -227,6 +246,9 @@ class QueueView(QWidget):
         stats = self.manager.queue_stats()
 
         ordered = list(queues.values())
+        # With no queues the page explains them and offers the button there.
+        self.new_button.setVisible(bool(ordered))
+        self._body.addWidget(self._intro() if ordered else self._empty_card())
         for index, queue in enumerate(ordered, start=1):
             self._body.addWidget(
                 self._card(
@@ -244,24 +266,69 @@ class QueueView(QWidget):
         # The default queue always gets a card, last: without it the downloads
         # that belong to no named queue are invisible here, which is exactly
         # the state people describe as "the queue manager shows nothing".
-        self._body.addWidget(
-            self._default_card(stats.get(None) or QueueStats(queue_id=None), len(ordered) + 1)
-        )
-        if not queues:
-            hint = components.role_label(
-                t("Press New queue to group downloads and limit how many run at once."),
-                "muted",
-            )
-            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._body.addSpacing(12)
-            self._body.addWidget(hint)
+        self._body.addWidget(self._default_card(stats.get(None) or QueueStats(queue_id=None)))
+        if self._editing == _DEFAULT:
+            self._body.addWidget(self._default_editor())
         self._body.addStretch(1)
+        density.fit(self._body_holder)
+        if self._editing is not None:
+            QTimer.singleShot(0, self, self._show_editor)
 
-    def _default_card(self, stats: QueueStats, index: int) -> QWidget:
-        """A read-only card for downloads with no named queue. It has no
-        settings of its own - it runs under the global 'Downloads at once' -
-        so it offers no edit or delete, only the same live view."""
-        card, body = self._card_shell(str(index), t("Downloads outside named queues"))
+    def _show_editor(self) -> None:
+        """Bring the open settings into view: a new queue is added last."""
+        for editor in self._body_holder.findChildren(QFrame, "QueueEditor"):
+            self._scroll.ensureWidgetVisible(editor, 0, 16)
+
+    @staticmethod
+    def _wrapped(text: str, role: str) -> QLabel:
+        label = components.role_label(text, role)
+        label.setWordWrap(True)
+        return label
+
+    def _intro(self) -> QWidget:
+        return self._wrapped(
+            t(
+                "To move a download here, right-click it in the Downloads list, open Queue "
+                "and pick one."
+            ),
+            "muted",
+        )
+
+    def _empty_card(self) -> QWidget:
+        """No queues yet: what they are for, and the button that makes one."""
+        card = QFrame()
+        card.setProperty("card", "true")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(8)
+        lay.addWidget(
+            components.role_label(t("No queues yet"), "strong", size=design.FONT["h1"], bold=True)
+        )
+        lay.addWidget(
+            self._wrapped(
+                t(
+                    "A queue is a group of downloads with its own limit, order and hours. Make "
+                    "one for big files that should wait for the night, or for videos that "
+                    "should download one at a time."
+                ),
+                "dim",
+            )
+        )
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 6, 0, 0)
+        self.empty_button = components.accent_button(t("New queue"))
+        self.empty_button.clicked.connect(self._new_queue)
+        row.addWidget(self.empty_button)
+        row.addStretch(1)
+        lay.addLayout(row)
+        return card
+
+    def _default_card(self, stats: QueueStats) -> QWidget:
+        """The downloads with no named queue. They run under the global
+        'Downloads at once', which is what Edit changes here."""
+        card, body = self._card_shell(None, t("Downloads outside named queues"))
+        if self._editing == _DEFAULT:
+            card.setProperty("selected", "true")
         traits = components.ElidingLabel(
             t(
                 "Every download not put in a queue  ·  global limit: {count} at once",
@@ -272,11 +339,77 @@ class QueueView(QWidget):
         )
         body.addWidget(traits)
         self._attach_live(None, body, stats)
+        self._add_links(body, None)
+        card._top_row.addWidget(self._edit_button(_DEFAULT))  # type: ignore[attr-defined]
         return card
 
-    def _card_shell(self, badge_text: str, title: str) -> tuple[QFrame, QVBoxLayout]:
-        """A card with its numbered badge and title, and the column the caller
-        fills with the trait line, the live line and the progress bar."""
+    def _edit_button(self, queue_id: int) -> QPushButton:
+        button = components.IconButton("settings", t("Edit"), tooltip=t("Queue settings"))
+        button.clicked.connect(lambda: self._toggle_edit(queue_id))
+        return button
+
+    def _add_links(self, body: QVBoxLayout, queue_id: int | None) -> None:
+        """What to do with a queue's contents, under its live lines."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 6, 0, 0)
+        row.setSpacing(8)
+        for label, action in (
+            (t("Show downloads"), self._on_show),
+            (t("Add a link"), self._on_add),
+        ):
+            if action is None:
+                continue
+            button = QPushButton(label)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, go=action: go(queue_id))
+            row.addWidget(button)
+        row.addStretch(1)
+        body.addLayout(row)
+
+    def _default_editor(self) -> QWidget:
+        box, form = self._editor_shell()
+        limit = QSpinBox()
+        limit.setRange(1, 10)
+        limit.setValue(self.manager.max_concurrent)
+        limit.setMaximumWidth(_FIELD_WIDTH)
+        form.addLayout(self._field(t("Downloads at once"), limit))
+        form.addWidget(
+            self._wrapped(t("This is the limit for the whole app, all queues together."), "muted")
+        )
+
+        def save() -> None:
+            self.manager.settings.max_concurrent = limit.value()
+            self.manager.reload_settings()
+            self._cancel_edit()
+
+        form.addLayout(self._editor_buttons(save))
+        return box
+
+    @staticmethod
+    def _editor_shell() -> tuple[QFrame, QVBoxLayout]:
+        box = QFrame()
+        box.setObjectName("QueueEditor")
+        box.setProperty("panel", "true")
+        form = QVBoxLayout(box)
+        form.setContentsMargins(16, 14, 16, 14)
+        form.setSpacing(10)
+        return box, form
+
+    def _editor_buttons(self, save: Callable[[], None]) -> QHBoxLayout:
+        row = QHBoxLayout()
+        keep = components.accent_button(t("Save"))
+        keep.clicked.connect(lambda: save())
+        cancel = QPushButton(t("Cancel"))
+        cancel.clicked.connect(self._cancel_edit)
+        row.addWidget(keep)
+        row.addWidget(cancel)
+        row.addStretch(1)
+        return row
+
+    def _card_shell(self, place: str | None, title: str) -> tuple[QFrame, QVBoxLayout]:
+        """A card with its place in the running order (if it has one) and
+        title, and the column the caller fills with the trait line, the live
+        line and the progress bar."""
         card = QFrame()
         card.setProperty("card", "true")
         outer = QVBoxLayout(card)
@@ -284,12 +417,17 @@ class QueueView(QWidget):
         outer.setSpacing(6)
 
         top = QHBoxLayout()
-        top.setSpacing(12)
-        badge = QLabel(badge_text)
-        badge.setObjectName("QueueBadge")
-        badge.setFixedSize(30, 30)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        top.setSpacing(4)
+        if place is not None:
+            badge = QLabel(place)
+            badge.setObjectName("QueueBadge")
+            badge.setFixedWidth(26)
+            top.addWidget(badge)
+        top.addWidget(
+            components.ElidingLabel(title, "strong", size=design.FONT["h2"], bold=True), 1
+        )
+        card._top_row = top  # type: ignore[attr-defined]  # buttons go here
+        outer.addLayout(top)
 
         text = QWidget()
         # Layout only - without this it paints the page background over the card.
@@ -301,10 +439,7 @@ class QueueView(QWidget):
         body = QVBoxLayout(text)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(2)
-        body.addWidget(components.ElidingLabel(title, "strong", size=design.FONT["h2"], bold=True))
-        top.addWidget(text, 1)
-        card._top_row = top  # type: ignore[attr-defined]  # buttons go here
-        outer.addLayout(top)
+        outer.addWidget(text)
         return card, body
 
     def _attach_live(self, queue_id: int | None, body: QVBoxLayout, stats: QueueStats) -> None:
@@ -348,6 +483,7 @@ class QueueView(QWidget):
             components.ElidingLabel(self._traits(queue, queues), "muted", size=design.FONT["small"])
         )
         self._attach_live(queue.id, body, stats)
+        self._add_links(body, queue.id)
 
         top = card._top_row  # type: ignore[attr-defined]
         # Pause/resume the whole queue in one click. It was previously only
@@ -355,7 +491,7 @@ class QueueView(QWidget):
         # a form for the control people use most.
         toggle = components.IconButton(
             "resume" if queue.paused else "pause",
-            "",
+            t("Resume") if queue.paused else t("Pause"),
             tooltip=t("Resume queue") if queue.paused else t("Pause queue"),
         )
         toggle.clicked.connect(lambda: self._toggle_paused(queue))
@@ -365,11 +501,10 @@ class QueueView(QWidget):
         down = components.IconButton("move-down", "", tooltip=t("Move down the running order"))
         down.setEnabled(not last)
         down.clicked.connect(lambda: self._move(queue.id, 1))
-        edit = components.IconButton("settings", "", tooltip=t("Queue settings"))
-        edit.clicked.connect(lambda: self._toggle_edit(queue.id))
+        edit = self._edit_button(queue.id)
         delete = components.IconButton("trash", "", danger=True, tooltip=t("Delete queue"))
         delete.clicked.connect(lambda: self._delete(queue))
-        for button in (toggle, up, down, edit, delete):
+        for button in (edit, toggle, up, down, delete):
             top.addWidget(button)
         return card
 
@@ -393,11 +528,7 @@ class QueueView(QWidget):
         return "  ·  ".join(parts)
 
     def _editor(self, queue: Queue, all_queues: list[Queue]) -> QWidget:
-        box = QFrame()
-        box.setProperty("panel", "true")
-        form = QVBoxLayout(box)
-        form.setContentsMargins(16, 14, 16, 14)
-        form.setSpacing(10)
+        box, form = self._editor_shell()
 
         name_edit = QLineEdit(queue.name)
         concurrent = QSpinBox()
@@ -424,6 +555,9 @@ class QueueView(QWidget):
         if queue.depends_on is not None:
             depends.setCurrentIndex(max(0, depends.findData(queue.depends_on)))
 
+        for field in (concurrent, category, depends):
+            field.setMaximumWidth(_FIELD_WIDTH)
+
         form.addLayout(self._field(t("Name"), name_edit))
         form.addLayout(self._field(t("Downloads at once"), concurrent))
         sched_row = QHBoxLayout()
@@ -436,12 +570,6 @@ class QueueView(QWidget):
         form.addLayout(self._field(t("Category"), category))
         form.addLayout(self._field(t("Wait for queue"), depends))
         form.addLayout(self._field("", paused))
-
-        from PySide6.QtWidgets import QPushButton
-
-        buttons = QHBoxLayout()
-        save = components.accent_button(t("Save"))
-        cancel_btn = QPushButton(t("Cancel"))
 
         def do_save() -> None:
             dep = depends.currentData()
@@ -465,12 +593,7 @@ class QueueView(QWidget):
             self._editing = None
             self.reload()
 
-        save.clicked.connect(do_save)
-        cancel_btn.clicked.connect(self._cancel_edit)
-        buttons.addWidget(save)
-        buttons.addWidget(cancel_btn)
-        buttons.addStretch(1)
-        form.addLayout(buttons)
+        form.addLayout(self._editor_buttons(do_save))
         return box
 
     def _cancel_edit(self) -> None:
@@ -488,7 +611,10 @@ class QueueView(QWidget):
         if isinstance(widget, QLayout):
             row.addLayout(widget, 1)
         elif isinstance(widget, _QW):
-            row.addWidget(widget, 1)
+            capped = widget.maximumWidth() < 1000
+            row.addWidget(widget, 100 if capped else 1)
+            if capped:
+                row.addStretch(1)  # stay beside the label, not in the middle
         return row
 
     # ------------------------------------------------------------- actions

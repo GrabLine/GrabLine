@@ -350,7 +350,6 @@
   "Limit speed": "Limitar velocidade",
   "Limit speed…": "Limitar velocidade…",
   "Links on this page": "Links nesta página",
-  "List density:": "Densidade da lista:",
   "Listen port:": "Porta de escuta:",
   "Listing remote folder …": "Listando pasta remota…",
   "Load file…": "Carregar arquivo…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "Preferir pares criptografados",
   "Prefer highest quality over a fast start": "Preferir a máxima qualidade a um início rápido",
   "Preselect playlist entries:": "Pré-selecionar itens da lista:",
-  "Press New queue to group downloads and limit how many run at once.": "Prima «Nova fila» para agrupar transferências e limitar quantas correm ao mesmo tempo.",
   "Preview archive…": "Pré-visualizar arquivo…",
   "Previous page": "Página anterior",
   "Priority": "Prioridade",
@@ -1083,5 +1081,14 @@
   "Active downloads": "Downloads ativos",
   "Speed, last 30 seconds": "Velocidade, últimos 30 segundos",
   "This torrent is already in your downloads.": "Este torrent já está nos seus downloads.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "A pasta de downloads não está disponível. Conecte a unidade ou escolha outra pasta."
+  "The download folder is not available. Connect the drive, or choose another folder.": "A pasta de downloads não está disponível. Conecte a unidade ou escolha outra pasta.",
+  "App size:": "Tamanho do aplicativo:",
+  "Queue: {name}": "Fila: {name}",
+  "Show all downloads": "Mostrar todos os downloads",
+  "Edit": "Editar",
+  "Show downloads": "Mostrar downloads",
+  "No queues yet": "Ainda não há filas",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Uma fila é um grupo de downloads com limite, ordem e horário próprios. Crie uma para arquivos grandes que devem esperar a noite, ou para vídeos que devem ser baixados um de cada vez.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Para mover um download para cá, clique nele com o botão direito na lista Downloads, abra Fila e escolha uma.",
+  "This is the limit for the whole app, all queues together.": "Este é o limite do aplicativo inteiro, com todas as filas juntas."
 }

@@ -43,6 +43,12 @@ def remember_default(app: QApplication) -> None:
     """No-op retained for callers/tests; the design system owns the look."""
 
 
+#: Windows gives these a font of its own that wins over the app's, so lists,
+#: menus and the status bar stayed in Segoe UI. Only a stylesheet beats it.
+_OWN_FONT_CLASSES = (
+    "QAbstractItemView, QHeaderView, QMenu, QMenuBar, QMessageBox, QStatusBar, QToolTip"
+)
+
 _system_family_cache: list[str] | None = None
 
 
@@ -66,12 +72,15 @@ def apply_theme(app: QApplication, mode: str, accent: str | None = None) -> None
     if accent:
         palette = design.with_accent(palette, accent)
     _current = palette
+    own_font = ""
     if design.load_brand_fonts():  # IBM Plex Sans; else keep the system font
         font = app.font()
         # Plex first; the old system family stays as the per-glyph fallback
         # (Plex has no U+25CF status dot, for one).
         font.setFamilies([design.SANS_FAMILY, *_system_families(font)])
         app.setFont(font)
+        families = ", ".join(f'"{name}"' for name in font.families())
+        own_font = f"{_OWN_FONT_CLASSES} {{ font-family: {families}; }}"
     app.setStyle("Fusion")  # a consistent base for the stylesheet everywhere
     app.setPalette(design.qpalette(_current))
-    app.setStyleSheet(design.stylesheet(_current))
+    app.setStyleSheet(own_font + design.stylesheet(_current))

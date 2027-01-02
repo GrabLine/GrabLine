@@ -350,7 +350,6 @@
   "Limit speed": "गति सीमित करें",
   "Limit speed…": "गति सीमित करें…",
   "Links on this page": "इस पेज पर लिंक",
-  "List density:": "सूची घनत्व:",
   "Listen port:": "लिसन पोर्ट:",
   "Listing remote folder …": "रिमोट फ़ोल्डर सूचीबद्ध किया जा रहा है…",
   "Load file…": "फ़ाइल लोड करें…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "एन्क्रिप्टेड पीयर पसंद करें",
   "Prefer highest quality over a fast start": "तेज़ शुरुआत के बजाय सर्वोच्च गुणवत्ता को प्राथमिकता दें",
   "Preselect playlist entries:": "प्लेलिस्ट प्रविष्टियाँ पूर्व-चयनित करें:",
-  "Press New queue to group downloads and limit how many run at once.": "डाउनलोड समूहबद्ध करने और एक साथ चलने वाली संख्या सीमित करने के लिए 'नई कतार' दबाएँ।",
   "Preview archive…": "संग्रह पूर्वावलोकन…",
   "Previous page": "पिछला पृष्ठ",
   "Priority": "प्राथमिकता",
@@ -1083,5 +1081,14 @@
   "Active downloads": "सक्रिय डाउनलोड",
   "Speed, last 30 seconds": "गति, पिछले 30 सेकंड",
   "This torrent is already in your downloads.": "यह टोरेंट पहले से आपके डाउनलोड में है।",
-  "The download folder is not available. Connect the drive, or choose another folder.": "डाउनलोड फ़ोल्डर उपलब्ध नहीं है। ड्राइव कनेक्ट करें या कोई दूसरा फ़ोल्डर चुनें।"
+  "The download folder is not available. Connect the drive, or choose another folder.": "डाउनलोड फ़ोल्डर उपलब्ध नहीं है। ड्राइव कनेक्ट करें या कोई दूसरा फ़ोल्डर चुनें।",
+  "App size:": "ऐप का आकार:",
+  "Queue: {name}": "कतार: {name}",
+  "Show all downloads": "सभी डाउनलोड दिखाएँ",
+  "Edit": "संपादित करें",
+  "Show downloads": "डाउनलोड दिखाएँ",
+  "No queues yet": "अभी कोई कतार नहीं है",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "कतार डाउनलोड का एक समूह है जिसकी अपनी सीमा, क्रम और समय होता है। उन बड़ी फ़ाइलों के लिए एक बनाएँ जिन्हें रात तक रुकना है, या उन वीडियो के लिए जिन्हें एक-एक करके डाउनलोड होना है।",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "किसी डाउनलोड को यहाँ लाने के लिए, डाउनलोड सूची में उस पर राइट-क्लिक करें, कतार खोलें और एक चुनें।",
+  "This is the limit for the whole app, all queues together.": "यह पूरे ऐप की सीमा है, सभी कतारें मिलाकर।"
 }

@@ -350,7 +350,6 @@
   "Limit speed": "Geschwindigkeit begrenzen",
   "Limit speed…": "Geschwindigkeit begrenzen…",
   "Links on this page": "Links auf dieser Seite",
-  "List density:": "Listendichte:",
   "Listen port:": "Empfangsport:",
   "Listing remote folder …": "Remote-Ordner wird aufgelistet…",
   "Load file…": "Datei laden…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "Verschlüsselte Peers bevorzugen",
   "Prefer highest quality over a fast start": "Höchste Qualität wichtiger als schneller Start",
   "Preselect playlist entries:": "Wiedergabelisteneinträge vorauswählen:",
-  "Press New queue to group downloads and limit how many run at once.": "Mit „Neue Warteschlange“ Downloads gruppieren und begrenzen, wie viele gleichzeitig laufen.",
   "Preview archive…": "Archiv-Vorschau…",
   "Previous page": "Vorherige Seite",
   "Priority": "Priorität",
@@ -1083,5 +1081,14 @@
   "Active downloads": "Aktive Downloads",
   "Speed, last 30 seconds": "Tempo, letzte 30 Sekunden",
   "This torrent is already in your downloads.": "Dieser Torrent ist bereits in Ihren Downloads.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "Der Download-Ordner ist nicht verfügbar. Schließen Sie das Laufwerk an oder wählen Sie einen anderen Ordner."
+  "The download folder is not available. Connect the drive, or choose another folder.": "Der Download-Ordner ist nicht verfügbar. Schließen Sie das Laufwerk an oder wählen Sie einen anderen Ordner.",
+  "App size:": "App-Größe:",
+  "Queue: {name}": "Warteschlange: {name}",
+  "Show all downloads": "Alle Downloads anzeigen",
+  "Edit": "Bearbeiten",
+  "Show downloads": "Downloads anzeigen",
+  "No queues yet": "Noch keine Warteschlangen",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "Eine Warteschlange ist eine Gruppe von Downloads mit eigenem Limit, eigener Reihenfolge und eigenen Zeiten. Legen Sie eine für große Dateien an, die bis zur Nacht warten sollen, oder für Videos, die einzeln nacheinander laden sollen.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "Um einen Download hierher zu verschieben, klicken Sie ihn in der Liste Downloads mit der rechten Maustaste an, öffnen Sie Warteschlange und wählen Sie eine aus.",
+  "This is the limit for the whole app, all queues together.": "Das ist das Limit für die ganze App, alle Warteschlangen zusammen."
 }

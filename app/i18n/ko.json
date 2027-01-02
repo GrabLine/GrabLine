@@ -350,7 +350,6 @@
   "Limit speed": "속도 제한",
   "Limit speed…": "속도 제한…",
   "Links on this page": "이 페이지의 링크",
-  "List density:": "목록 밀도:",
   "Listen port:": "수신 포트:",
   "Listing remote folder …": "원격 폴더 목록 가져오는 중…",
   "Load file…": "파일 불러오기…",
@@ -479,7 +478,6 @@
   "Prefer encrypted peers": "암호화된 피어 선호",
   "Prefer highest quality over a fast start": "빠른 시작보다 최고 화질 우선",
   "Preselect playlist entries:": "재생목록 항목 미리 선택:",
-  "Press New queue to group downloads and limit how many run at once.": "'새 대기열'을 눌러 내려받기를 묶고 동시에 실행할 개수를 제한하세요.",
   "Preview archive…": "압축 파일 미리보기…",
   "Previous page": "이전 페이지",
   "Priority": "우선순위",
@@ -1083,5 +1081,14 @@
   "Active downloads": "진행 중인 다운로드",
   "Speed, last 30 seconds": "속도, 최근 30초",
   "This torrent is already in your downloads.": "이 토렌트는 이미 다운로드에 있습니다.",
-  "The download folder is not available. Connect the drive, or choose another folder.": "다운로드 폴더를 사용할 수 없습니다. 드라이브를 연결하거나 다른 폴더를 선택하세요."
+  "The download folder is not available. Connect the drive, or choose another folder.": "다운로드 폴더를 사용할 수 없습니다. 드라이브를 연결하거나 다른 폴더를 선택하세요.",
+  "App size:": "앱 크기:",
+  "Queue: {name}": "대기열: {name}",
+  "Show all downloads": "모든 다운로드 표시",
+  "Edit": "편집",
+  "Show downloads": "다운로드 표시",
+  "No queues yet": "아직 대기열이 없습니다",
+  "A queue is a group of downloads with its own limit, order and hours. Make one for big files that should wait for the night, or for videos that should download one at a time.": "대기열은 자체 제한, 순서, 시간대를 가진 다운로드 묶음입니다. 밤까지 기다려야 하는 큰 파일이나 하나씩 받아야 하는 동영상을 위해 만들어 보세요.",
+  "To move a download here, right-click it in the Downloads list, open Queue and pick one.": "다운로드를 여기로 옮기려면 다운로드 목록에서 마우스 오른쪽 버튼으로 클릭하고 대기열을 열어 하나를 고르세요.",
+  "This is the limit for the whole app, all queues together.": "모든 대기열을 합친 앱 전체의 제한입니다."
 }

@@ -109,6 +109,7 @@ from app.engines.smart import (
 from app.ui import (
     chrome,
     components,
+    density,
     design,
     guard,
     icons,
@@ -116,6 +117,7 @@ from app.ui import (
     remote_add,
     theme,
     threads,
+    winframe,
     work_threads,
 )
 from app.ui.archive_dialog import ArchiveDialog
@@ -232,6 +234,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)  # drop URLs (or text with URLs) onto the window
         # Custom chrome: no native title bar; ours draws the caption controls.
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self._snap = winframe.SnapFrame(self)
 
         # State that per-row rendering + the theme toggle rely on.
         self._retintable: list[components.IconButton | components.SidebarButton] = []
@@ -322,6 +325,7 @@ class MainWindow(QMainWindow):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         self._title_bar = chrome.TitleBar(self)
+        self._title_bar.snap = self._snap if self._snap.active else None
         column.addWidget(self._title_bar)
         column.addWidget(shell, 1)
         self.setCentralWidget(central)
@@ -386,6 +390,7 @@ class MainWindow(QMainWindow):
         self._watch_timer = QTimer(self)
         self._watch_timer.timeout.connect(self._poll_torrent_watch)
         self._watch_timer.start(self.settings.torrent_watch_interval_seconds * 1000)
+        density.fit(self)
         self.refresh()
         self._install_shortcuts()
         geometry = self.settings.window_geometry
@@ -434,7 +439,8 @@ class MainWindow(QMainWindow):
                 btn.set_expanded(expanded)
             widest = max(widest, btn.sizeHint().width())
         # Longer names in some languages get the room they need, within reason.
-        self._sidebar.setFixedWidth(min(220, max(164, widest + 16)) if expanded else 48)
+        named = min(220, max(design.dp(164, 140), widest + 16))
+        self._sidebar.setFixedWidth(named if expanded else design.dp(48, 42))
 
     def _build_downloads_page(self) -> QWidget:
         page = QWidget()
@@ -694,25 +700,10 @@ class MainWindow(QMainWindow):
         self._cancel_btn.hide()
         self._delete_btn.hide()
         lay.addStretch(1)
-        self._toolbar_labels = [
-            (btn, label) for btn, (_rank, label) in sorted(labels.items(), key=lambda i: i[1][0])
-        ]
-
-        self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText(t("Search downloads…"))
-        self.search_box.setClearButtonEnabled(True)
-        # Compresses first when the window narrows, so the toolbar never
-        # overlaps itself at the minimum window width.
-        self.search_box.setMinimumWidth(96)
-        self.search_box.setMaximumWidth(210)
-        self.search_box.textChanged.connect(lambda _t: self._refilter())
-        lay.addWidget(self.search_box)
-        lay.addWidget(self._sep())
-
-        # Both of these are given a fixed width. They sit at the end of the
-        # toolbar, so anything that changes width as the speed changes (":" ->
-        # "1.98 MB/s") drags the search box and every button left and right
-        # twice a second.
+        # The live speed sits before the search box: it is blank while nothing
+        # downloads, and at the very end that blank read as a hole beside the
+        # box. Both keep a fixed width, so a speed that changes twice a second
+        # (":" -> "1.98 MB/s") moves nothing.
         self.speed_line = motion.Sparkline()
         self.speed_line.setFixedWidth(72)  # compact in the toolbar
         lay.addWidget(self.speed_line)
@@ -725,6 +716,21 @@ class MainWindow(QMainWindow):
             QFontMetrics(self._total_speed.font()).horizontalAdvance("1023.99 MB/s") + 4
         )
         lay.addWidget(self._total_speed)
+        lay.addSpacing(8)
+        self._toolbar_labels = [
+            (btn, label) for btn, (_rank, label) in sorted(labels.items(), key=lambda i: i[1][0])
+        ]
+
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText(t("Search downloads…"))
+        self.search_box.setClearButtonEnabled(True)
+        # Compresses first when the window narrows, so the toolbar never
+        # overlaps itself at the minimum window width.
+        self.search_box.setMinimumWidth(96)
+        self.search_box.setMaximumWidth(210)
+        self.search_box.textChanged.connect(lambda _t: self._refilter())
+        # The stretch before it takes what is left once the box is full width.
+        lay.addWidget(self.search_box, 100)
         self._toolbar = bar
         return bar
 
@@ -802,6 +808,15 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _c=False, k=key: self._set_filter(k))
             self._filter_buttons[key] = btn
             lay.addWidget(btn)
+        # Only there while the list shows one queue (Queue manager, Show
+        # downloads); a click shows everything again.
+        self._queue_shown: tuple[int | None] | None = None
+        self._queue_chip = QPushButton()
+        self._queue_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._queue_chip.setToolTip(t("Show all downloads"))
+        self._queue_chip.clicked.connect(lambda: self._show_only_queue(None))
+        self._queue_chip.hide()
+        lay.addWidget(self._queue_chip)
         lay.addStretch(1)
         # Housekeeping lives with the list it acts on: visible only while
         # there is something completed to clear.
@@ -817,22 +832,45 @@ class MainWindow(QMainWindow):
 
     def _style_filter_buttons(self) -> None:
         p = theme.current()
+        pad = design.dp(8, 5)
         for key, btn in self._filter_buttons.items():
             active = key == self._filter
             color = p.accent_text if active else p.text2
             border = p.accent if active else "transparent"
             weight = 600 if active else 400
             btn.setStyleSheet(
-                f"QPushButton {{ border: none; background: transparent; padding: 8px 12px;"
+                f"QPushButton {{ border: none; background: transparent; padding: {pad}px 12px;"
                 f" color: {color}; font-weight: {weight};"
                 f" border-bottom: 2px solid {border}; }}"
                 f" QPushButton:hover {{ color: {p.text}; }}"
             )
         self._clear_completed_btn.setStyleSheet(
-            f"QPushButton {{ border: none; background: transparent; padding: 8px 12px;"
+            f"QPushButton {{ border: none; background: transparent; padding: {pad}px 12px;"
             f" color: {p.text3}; border-bottom: 2px solid transparent; }}"
             f" QPushButton:hover {{ color: {p.text}; }}"
         )
+
+    def _show_only_queue(self, shown: tuple[int | None] | None) -> None:
+        """Narrow the list to one queue's downloads: a 1-tuple of its id (None
+        inside it is the downloads in no named queue), or None for all."""
+        names = {queue.id: queue.name for queue in self.manager.list_queues()}
+        if shown is not None and shown[0] is not None and shown[0] not in names:
+            shown = None  # deleted meanwhile
+        self._queue_shown = shown
+        self._queue_chip.setVisible(shown is not None)
+        if shown is not None:
+            name = t("Default") if shown[0] is None else names[shown[0]]
+            if len(name) > 40:
+                name = name[:39] + "…"
+            self._queue_chip.setText(t("Queue: {name}", name=name).replace("&", "&&") + "  ✕")
+        self._refilter()
+
+    def _show_queue(self, queue_id: int | None) -> None:
+        """Queue manager, Show downloads: every download of that queue."""
+        self.search_box.clear()
+        self._set_filter("all")
+        self._switch_view("downloads")
+        self._show_only_queue((queue_id,))
 
     def _set_filter(self, key: str) -> None:
         self._filter = key
@@ -916,7 +954,7 @@ class MainWindow(QMainWindow):
     def _apply_table_prefs(self) -> None:
         """Appearance prefs: row density and which columns are visible."""
         compact = self.settings.ui_density == "compact"
-        self.table.verticalHeader().setDefaultSectionSize(26 if compact else 36)
+        self.table.verticalHeader().setDefaultSectionSize(24 if compact else 36)
         hidden = set(self.settings.hidden_columns)
         toggles = {
             "size": _COL_SIZE,
@@ -1006,7 +1044,9 @@ class MainWindow(QMainWindow):
     def _make_queue_page(self) -> QWidget:
         from app.ui.queue_view import QueueView
 
-        return QueueView(self.manager)
+        return QueueView(
+            self.manager, on_show=self._show_queue, on_add=lambda queue: self._add_url_to(queue)
+        )
 
     def _make_settings_page(self) -> QWidget:
         from app.ui.settings_view import SettingsView
@@ -1035,6 +1075,7 @@ class MainWindow(QMainWindow):
         if factory is None:
             return None
         widget = factory()
+        density.fit(widget)
         self._page_index[key] = self._pages.addWidget(widget)
         return self._page_index[key]
 
@@ -1048,20 +1089,29 @@ class MainWindow(QMainWindow):
         self._pages.setCurrentIndex(index)
         self._current_page = key
         if key == "downloads":
+            if self._queue_shown is not None:
+                self._show_only_queue(self._queue_shown)  # renamed or deleted?
             self.refresh()
 
     def _on_settings_applied(self) -> None:
         """Live-apply after the Settings page saves: theme (may have changed),
         rate/schedule/proxy, and retint the chrome."""
         app = QApplication.instance()
+        design.set_compact(self.settings.ui_density == "compact")
         if isinstance(app, QApplication):
             theme.apply_theme(app, self.settings.theme, accent=self.settings.accent_color or None)
         self.manager.reload_settings()
         self._rss_timer.setInterval(self.settings.rss_interval_minutes * 60_000)
         self._watch_timer.setInterval(self.settings.torrent_watch_interval_seconds * 1000)
         self._dashboard_view._timer.setInterval(self.settings.dashboard_refresh_ms)
+        density.fit(self)
         self._apply_table_prefs()
         self._retint_all()
+        settings_page = self._page_index.get("settings")
+        if settings_page is not None:
+            self._pages.widget(settings_page).fit_nav()  # type: ignore[union-attr]
+        self._fit_sidebar()
+        self._fit_toolbar()
         # A rebind in Settings -> Shortcuts takes effect now, no restart.
         if getattr(self, "_shortcuts", None) is not None:
             self._shortcuts.reload()
@@ -1526,9 +1576,13 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- actions
 
     def _add_url(self) -> None:
+        self._add_url_to(AUTO_QUEUE)
+
+    def _add_url_to(self, queue: int | None) -> None:
+        """Ask for a link, with ``queue`` picked (the Queue manager's own Add)."""
         from app.ui.add_download_dialog import AddUrlDialog, queue_choices
 
-        dialog = AddUrlDialog(queues=queue_choices(self.manager), parent=self)
+        dialog = AddUrlDialog(queues=queue_choices(self.manager), selected_queue=queue, parent=self)
         if dialog.exec() != AddUrlDialog.DialogCode.Accepted or not dialog.url():
             return
         queue_id = dialog.chosen_queue()
@@ -1883,7 +1937,11 @@ class MainWindow(QMainWindow):
             return
         args = (page_title, quality, fallbacks, headers, from_browser)
         if self.settings.safebrowsing_key and scheme in ("http", "https"):
-            self._safebrowsing_then_resolve(url, args, queue_id=queue_id, insecure=insecure)
+            self._safebrowsing_then(
+                url,
+                # The queue chosen in the dialog goes along.
+                lambda: self._finish_add(url, *args, queue_id=queue_id, insecure=insecure),
+            )
             return
         self._finish_add(url, *args, queue_id=queue_id, insecure=insecure)
 
@@ -1922,14 +1980,9 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _safebrowsing_then_resolve(
-        self,
-        url: str,
-        args: tuple[str | None, str | None, tuple[str, ...], dict[str, str] | None, bool],
-        *,
-        queue_id: int | None = AUTO_QUEUE,
-        insecure: bool = False,
-    ) -> None:
+    def _safebrowsing_then(self, url: str, go: Callable[[], None]) -> None:
+        """Ask Safe Browsing about ``url`` off-thread, then ``go`` on unless the
+        person decides against it."""
         key = self.settings.safebrowsing_key
         proxy = self.settings.proxy
         self.statusBar().showMessage(t("Checking Safe Browsing …"))
@@ -1951,13 +2004,12 @@ class MainWindow(QMainWindow):
                 if answer != QMessageBox.StandardButton.Yes:
                     self.statusBar().showMessage(t("Ready"))
                     return
-            self._finish_add(url, *args, queue_id=queue_id, insecure=insecure)
+            go()
 
         self._run_file_op(
             lambda: reputation.safebrowsing_check(url, key, proxy=proxy),
             done,
-            # A failed check never blocks - and never loses the chosen queue.
-            lambda _e: self._finish_add(url, *args, queue_id=queue_id, insecure=insecure),
+            lambda _e: go(),  # a failed check never blocks
         )
 
     def bring_to_front(self) -> None:
@@ -1986,8 +2038,8 @@ class MainWindow(QMainWindow):
         same rich flow a pasted URL gets. A stream or a plain file takes the fast
         Download Info dialog with no analysis, unless that dialog is turned off.
         """
-        drive_file = cloudlinks.is_google_drive_file(url)
-        if not drive_file and not self.resolver.smart.warm:
+        shared_file = cloudlinks.is_known_share(url)
+        if not shared_file and not self.resolver.smart.warm:
             # matches() below needs the extractor list, and building it costs
             # the GUI thread a couple of seconds of yt-dlp import - which is
             # exactly when a browser handoff tends to arrive, giving the "I
@@ -1995,13 +2047,13 @@ class MainWindow(QMainWindow):
             # and pick this up again after.
             self._when_smart_ready(lambda: self._browser_add(url, page_title, fallbacks, headers))
             return
-        if drive_file:
+        if shared_file:
             direct_url = cloudlinks.direct_download_url(url) or url
             headers = net.scoped_headers(headers, direct_url, url)
             url = direct_url
-        is_video = not drive_file and self.resolver.smart.matches(url)
+        is_video = not shared_file and self.resolver.smart.matches(url)
         is_stream = urlsplit(url).path.lower().endswith((".m3u8", ".mpd"))
-        if not drive_file and not is_video and not is_stream and fallbacks:
+        if not shared_file and not is_video and not is_stream and fallbacks:
             # A blob-backed player: the sniffed stream the page loaded is the
             # real media, so grab that instead of the page's HTML.
             fallback_url = next(
@@ -2173,8 +2225,8 @@ class MainWindow(QMainWindow):
         # at download time, the file is named from the real title). This is
         # what makes a hover-button YouTube add start as fast as any other
         # site: one extraction instead of two.
-        drive_file = cloudlinks.is_google_drive_file(url)
-        if quality and not drive_file and not self.resolver.smart.warm:
+        shared_file = cloudlinks.is_known_share(url)
+        if quality and not shared_file and not self.resolver.smart.warm:
             # Answering "is this a smart-engine URL?" needs the extractor list;
             # building it on the GUI thread is a multi-second freeze. Warm it
             # behind the window and come straight back here.
@@ -2190,7 +2242,7 @@ class MainWindow(QMainWindow):
                 )
             )
             return
-        if quality and not drive_file and self.resolver.smart.matches(url):
+        if quality and not shared_file and self.resolver.smart.matches(url):
             option = option_for_label(quality)
             if option is not None:
                 # The page title is often just the site name ("YouTube") -
@@ -2214,7 +2266,7 @@ class MainWindow(QMainWindow):
                 return
         instant = (
             quality is None
-            and not drive_file
+            and not shared_file
             and self.resolver.smart.warm
             and _looks_like_one_video(url)
             and self.resolver.smart.matches(url)
@@ -2334,7 +2386,14 @@ class MainWindow(QMainWindow):
         other = landed.get("other")
         if other is not None:
             self._on_resolved(
-                other, page_title, None, fallbacks, headers, queue_id=queue_id, insecure=insecure
+                other,
+                page_title,
+                None,
+                fallbacks,
+                # The sign-in of the page stays with the page's own site.
+                net.scoped_headers(headers, other.url, url),
+                queue_id=queue_id,
+                insecure=insecure,
             )
             return
         resolution = landed.get("resolution")
@@ -2421,6 +2480,22 @@ class MainWindow(QMainWindow):
         insecure: bool = False,
     ) -> None:
         self.statusBar().showMessage(t("Ready"))
+        if resolution.led_off_site and self.settings.safebrowsing_key:
+            # Only the page was checked so far, not where it led.
+            checked = replace(resolution, led_off_site=False)
+            self._safebrowsing_then(
+                resolution.url,
+                lambda: self._on_resolved(
+                    checked,
+                    page_title,
+                    quality,
+                    fallbacks,
+                    headers,
+                    queue_id=queue_id,
+                    insecure=insecure,
+                ),
+            )
+            return
         if resolution.kind is None:
             if fallbacks:
                 # The page itself had nothing - try the stream it played.
@@ -4042,8 +4117,9 @@ class MainWindow(QMainWindow):
         signature = (
             needle,
             self._filter,
+            self._queue_shown,
             tuple(
-                (job_id, self._last_views[job_id].status)
+                (job_id, self._last_views[job_id].status, self._last_views[job_id].queue_id)
                 for job_id in self._row_job_ids
                 if job_id in self._last_views
             ),
@@ -4063,7 +4139,10 @@ class MainWindow(QMainWindow):
                 )
             )
             matches_tab = not statuses or (view is not None and view.status in statuses)
-            self.table.setRowHidden(row, not (matches_search and matches_tab))
+            matches_queue = self._queue_shown is None or (
+                view is not None and view.queue_id == self._queue_shown[0]
+            )
+            self.table.setRowHidden(row, not (matches_search and matches_tab and matches_queue))
 
     def _release_row_widgets(self) -> None:
         """Drop the old rows' per-cell widgets, giving back the shared ticker
@@ -4302,7 +4381,12 @@ class MainWindow(QMainWindow):
         # Coming back from the tray: refresh() skipped every tick while hidden,
         # so catch the list up before the window is painted.
         super().showEvent(event)  # type: ignore[arg-type]
+        self._snap.attach()
         self.refresh()
+
+    def nativeEvent(self, event_type: Any, message: Any) -> Any:
+        answer = self._snap.handle(message) if hasattr(self, "_snap") else None
+        return answer if answer is not None else super().nativeEvent(event_type, message)
 
     def changeEvent(self, event: QEvent) -> None:
         # Minimize-to-tray (Settings → General): hide instead of the taskbar.

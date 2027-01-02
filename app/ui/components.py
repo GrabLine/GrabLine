@@ -139,9 +139,10 @@ class StatusPill(ElidingLabel):
         # so skipping the unchanged ones is the difference between a quiet list
         # and a full-table restyle at 2Hz.
         queue_name = queue_name if status == "queued" else None
-        if self._rendered == (status, color, queue_name):
+        rendered = (status, color, queue_name)
+        if self._rendered == rendered:
             return
-        self._rendered = (status, color, queue_name)
+        self._rendered = rendered
         label = (
             t("Queued: {queue}", queue=queue_name)
             if queue_name is not None
@@ -150,7 +151,7 @@ class StatusPill(ElidingLabel):
         self.setText(f"●  {label}")
         self.setStyleSheet(
             f"QLabel {{ color: {color}; background: transparent;"
-            f" font-size: {design.FONT['small']}pt; font-weight: 600; }}"
+            f" font-size: {design.pt(design.FONT['small'])}pt; font-weight: 600; }}"
         )
 
 
@@ -280,10 +281,8 @@ class SidebarButton(QPushButton):
         # Icon-only nav button: name it for screen readers (it otherwise reads
         # as an unlabeled "button").
         self.setAccessibleName(tooltip)
-        self.setFixedHeight(38)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setIconSize(QSize(19, 19))
         self.retint()
 
     def is_expanded(self) -> bool:
@@ -304,6 +303,9 @@ class SidebarButton(QPushButton):
 
     def retint(self) -> None:
         p = theme.current()
+        icon = design.dp(19, 17)
+        self.setFixedHeight(design.dp(38, 30))
+        self.setIconSize(QSize(icon, icon))
         color = p.accent_text if self._active else p.text3
         self.setIcon(svg_icon(self._icon_name, color))
         bg = p.accent_dim if self._active else "transparent"

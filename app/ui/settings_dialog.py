@@ -1102,7 +1102,7 @@ class SettingsDialog(chrome.Dialog):
         self.density_combo = QComboBox()
         self.density_combo.addItem(t("Comfortable"), "comfortable")
         self.density_combo.addItem(t("Compact"), "compact")
-        appearance_form.addRow(t("List density:"), self.density_combo)
+        appearance_form.addRow(t("App size:"), self.density_combo)
         columns_row = _inline_row()
         self.column_checks: dict[str, QCheckBox] = {}
         for key, label in (
@@ -1410,6 +1410,7 @@ class SettingsDialog(chrome.Dialog):
         self._load_values()
         app = QApplication.instance()
         if isinstance(app, QApplication):
+            design.set_compact(self.settings.ui_density == "compact")
             theme.apply_theme(app, self.settings.theme, self.settings.accent_color)
         self.settings_reset.emit()
 
