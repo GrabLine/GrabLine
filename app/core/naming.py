@@ -199,6 +199,29 @@ def extension_for_type(content_type: str | None) -> str:
     return _MIME_EXTENSIONS.get(mime) or _BUILTIN_MIMES.guess_extension(mime) or ""
 
 
+_MEDIA_SUFFIXES = frozenset(
+    (
+        *(".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".mpg", ".mpeg"),
+        *(".3gp", ".ogv", ".ts", ".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".wma"),
+    )
+)
+
+
+def without_media_extension(title: str) -> str:
+    """A video titled "holiday.mp4" is saved as holiday.mp4, not holiday.mp4.mp4."""
+    path = Path(title)
+    return path.stem if path.suffix.lower() in _MEDIA_SUFFIXES and path.stem else title
+
+
+def _is_address_word(suffix: str, mime: str) -> bool:
+    """ "11.epub3.images" ends in a word from the address, not in a file type.
+    Only doubted when the server is sure what the file is."""
+    return len(suffix) > 6 and (
+        mime in ("application/pdf", "application/epub+zip", "application/msword")
+        or mime.startswith(("image/", "audio/", "video/", "application/vnd.openxmlformats"))
+    )
+
+
 def _has_extension(name: str) -> bool:
     """Does the name end in a file extension? "Report v2.0" ends in a version
     number and "Dr. Strangelove" in a word, and both need one added."""
@@ -213,7 +236,9 @@ def filename_with_type(name: str, content_type: str | None) -> str:
     mime = (content_type or "").split(";", 1)[0].strip().lower()
     if name.lower() in _MIME_SUFFIX_ALIASES.get(mime, set()):
         suffix = "." + name.lower()
-    if not suffix or _has_extension(name):
+    if not suffix or (
+        _has_extension(name) and not _is_address_word(Path(name).suffix.lower(), mime)
+    ):
         return name
     stem = FALLBACK_NAME if name.lower() == suffix[1:] else name
     return sanitize_filename(stem + suffix)

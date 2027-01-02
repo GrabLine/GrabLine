@@ -139,4 +139,38 @@ def test_probe_does_not_retry_real_auth_failure_forever():
         pytest.raises(DownloadError, match="HTTP 403"),
     ):
         probe(client, "https://example.com/private.zip")
-    assert len(calls) == 2
+    # With and without Range, as a browser and then under GrabLine's own name.
+    assert len(calls) == 4
+
+
+def test_a_site_that_challenges_browsers_is_asked_under_our_own_name():
+    # SourceForge and W3C refuse a made-up browser but serve a download tool,
+    # and SourceForge wants no Referer with it.
+    def respond(request):
+        if not request.headers["user-agent"].startswith("GrabLine/"):
+            return httpx.Response(403, headers={"cf-mitigated": "challenge"})
+        if "referer" in request.headers:
+            return httpx.Response(200, headers={"content-type": "text/html"}, text="<html>")
+        return httpx.Response(206, headers={"content-range": "bytes 0-0/10"}, content=b"x")
+
+    with httpx.Client(
+        transport=httpx.MockTransport(respond),
+        headers={"User-Agent": "Mozilla/5.0", "Referer": "https://example.com/"},
+    ) as client:
+        found = probe(client, "https://example.com/file.zip")
+    assert found.total_size == 10
+    assert found.user_agent and found.user_agent.startswith("GrabLine/")
+
+
+def test_a_packed_answer_has_no_known_size():
+    def respond(_request):
+        return httpx.Response(
+            206,
+            headers={"content-encoding": "gzip", "content-range": "bytes 0-0/10"},
+            stream=httpx.ByteStream(b"x"),
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        found = probe(client, "https://example.com/data.json")
+    assert not found.resumable
+    assert found.total_size is None
