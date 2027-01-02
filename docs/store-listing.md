@@ -1,6 +1,6 @@
 # GrabLine Connect store listing kit
 
-Reviewed against extension version **1.34.3**, 27 December 2026. This is a submission
+Reviewed against extension version **1.35.0**, 2 January 2027. This is a submission
 reference, not a claim that every store currently publishes that version. Verify
 the live listing and current store requirements before each submission.
 
